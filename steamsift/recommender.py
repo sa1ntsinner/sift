@@ -256,7 +256,11 @@ def want(item: Item, affinity: float | None, is_wish: bool = False) -> float:
 HEAT = {"": -0.162, "under_usual": 0.295, "over_low": -0.29, "unseen": 0.028, "at_low": -0.028, "at_unseen": 0.092,
         "at_under": 0.051, "depth": 0.082, "often": -0.307, "times": 0.246, "gap": 0.109}
 UNKNOWN_HEAT = -0.07    # a Steam low without a log yet: what a GREAT price costs to skip on average
-HEAT_POWER = 2.0    # the order inside a verdict: want × (expected price ratio) ** HEAT_POWER
+# The order inside a verdict: want × (expected price ratio) ** HEAT_POWER × (discount) ** DEPTH_POWER. Power 1 would
+# weigh the game and the money alike; 1.5 lets a hot price pass a slightly better game, not a much better one.
+# The discount counts a little by itself, as it does for every deal site: −25% that comes back each month is the
+# game's price, −90% is an event (−25% counts 0.66, −50% 0.81, −90% 0.97).
+HEAT_POWER, DEPTH_POWER = 1.5, 0.3
 LAST_HOURS = 48     # a HOT price that ends within this many hours moves up: it is the last chance
 
 
@@ -541,7 +545,8 @@ class Rec:
         if self.verdict.reason == "atl_unknown":
             self.heat = UNKNOWN_HEAT
         last_chance = self.verdict.kind == "hot" and 0 < self.item.ends_at - time.time() < LAST_HOURS * 3600
-        self.order = round(self.pick * math.exp(HEAT_POWER * self.heat) * (1.15 if last_chance else 1.0), 1)
+        depth = (max(1, self.item.cut) / 100) ** DEPTH_POWER if self.item.cut > 0 else 1.0
+        self.order = round(self.pick * math.exp(HEAT_POWER * self.heat) * depth * (1.15 if last_chance else 1.0), 1)
 
         if self.mode == "discover":
             d = deal_value(self.item.cut, self.hist, self.item)

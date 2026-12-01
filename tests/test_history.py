@@ -628,3 +628,39 @@ def test_next_sale_follows_the_rhythm_the_cooldown_and_steam_wide_sales():
     on = History(50, gap_days=20, points=[(day(-60).isoformat(), 0), (day(-5).isoformat(), 50)])
     assert on.next_sale(today, ends=day(9)) == (day(37), "")                # never within 28 days of this sale's end
     assert History(50).next_sale(today) == (None, "")                       # no log, no calendar: no date
+
+
+def test_heat_orders_deals_inside_one_verdict():
+    from steamsift.recommender import heat
+    day = dt.date.today()
+    ago = lambda n: (day - dt.timedelta(days=n)).isoformat()                       # noqa: E731
+    base = dict(covered_days=900, regular_cents=4000, sales_2y=8, gap_days=45)
+    # the same −75% today ($10): a price that is here every six weeks, and one never seen (its sales stop at $20)
+    usual = History(75, low_2y_cents=1000, runs=[[ago(n), 1000] for n in (400, 310, 220, 130, 45)], **base)
+    rare = History(75, low_2y_cents=1000, runs=[[ago(n), 2000] for n in (400, 310, 220, 130, 45)], **base)
+    above = History(75, low_2y_cents=500, runs=[[ago(n), 500] for n in (400, 310, 220, 130, 45)], **base)
+    assert heat(75, rare, day) > 0.1 > heat(75, usual, day) > heat(75, above, day)
+    assert heat(75, History(75), day) == 0.0 and heat(0, rare, day) == 0.0         # no year of prices: no opinion
+
+
+def test_old_logs_are_refreshed_in_quiet_moments(api, monkeypatch):
+    asked = []
+    monkeypatch.setattr(itad, "request_json", lambda url, **kw: asked.append(url) or [])
+    now = dt.datetime.now(dt.timezone.utc)
+
+    def log(sale_days_ago):
+        return {"fetched": 0, "log": [
+            {"timestamp": (now - dt.timedelta(days=sale_days_ago + 14)).isoformat(), "shop": {"id": 61},
+             "deal": {"cut": 50, "regular": {"amountInt": 1000}}},
+            {"timestamp": (now - dt.timedelta(days=sale_days_ago)).isoformat(), "shop": {"id": 61},
+             "deal": {"cut": 0, "regular": {"amountInt": 1000}}}]}
+    itad._id_cache.set(1, "gid-1"), itad._id_cache.set(2, "gid-2"), itad._id_cache.set(3, "gid-3")
+    itad._log_cache.set(1, log(40))         # a month old, on sale lately: refresh
+    itad._log_cache.set(2, log(40))         # fresh: leave
+    itad._log_cache.set(3, log(300))        # no sale for most of a year: let it run out
+    aged = time.time() - 30 * 86400
+    for key in ("1", "3"):
+        itad._log_cache._data[key] = (aged, itad._log_cache._data[key][1])
+    assert itad.keep_warm() == 1
+    assert len(asked) == 1 and itad._log_cache._data["1"][0] > aged       # one call, and the log is fresh again
+    assert itad._log_cache._data["3"][0] == aged

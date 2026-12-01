@@ -1070,6 +1070,11 @@ class SiftApp(App):
                     pass
             data = self.loader.load(progress, stale=False)
             deliver(self.populate, data, True)
+            if not data.pending and not worker.is_cancelled:
+                try:
+                    itad.keep_warm()        # the list is complete: spend the spare calls on the next sale
+                except Exception:  # noqa: BLE001 - a courtesy to the next run, never an error of this one
+                    pass
         except Exception as e:  # noqa: BLE001
             deliver(self._load_failed, str(e))
         finally:

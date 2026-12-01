@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 from statistics import median
 
 from . import config
-from .db import DAY, HOUR, Cache, price_history, stale_ok
+from .db import DAY, HOUR, Cache, db, price_history, stale_ok
 from .net import on_hold, request_json
 
 BASE = "https://api.isthereanydeal.com"
@@ -515,9 +515,55 @@ def _game_log(appid: int, gid: str, started: float = 0) -> list[dict]:
                 merged[(stamp, row.get("shop", {}).get("id", STEAM_SHOP))] = row
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
-        log = sorted(merged.values(), key=lambda r: _timestamp(r["timestamp"]))
+        log = [_slim(r) for r in sorted(merged.values(), key=lambda r: _timestamp(r["timestamp"]))]
         _log_cache.set(appid, {"log": log, "fetched": time.time()})
     return log
+
+
+def _slim(row: dict) -> dict:
+    """A log row with only what sift reads (half the size on disk and in memory)."""
+    deal = row.get("deal") or {}
+    return {"timestamp": row["timestamp"], "shop": {"id": (row.get("shop") or {}).get("id", STEAM_SHOP)},
+            "deal": {"cut": deal.get("cut") or 0, "price": {"amountInt": (deal.get("price") or {}).get("amountInt")},
+                     "regular": {"amountInt": (deal.get("regular") or {}).get("amountInt")}}}
+
+
+WARM_AFTER = 20     # days: a log this old is refreshed in quiet moments, so it never reaches LOG_DAYS
+WARM_SALE = 120     # ...as long as the game was on sale in the last so many days
+
+
+def keep_warm() -> int:
+    """Refresh the price logs that are getting old, with the calls nothing else needs. Returns how many.
+
+    A log under LOG_DAYS old needs no call when its game goes on sale again (see _carried), so a library of logs
+    kept fresh between sales makes the first minutes of the next sale complete. Without this they all run out
+    between two sales and come back at the key's speed: a hundred or so per five minutes.
+    ponytail: the whole log cache is read at start (0.2 s for 2,000 logs); past 10,000 logs load them per game."""
+    if stale_ok() or not available():
+        return 0
+    now = time.time()
+    with _log_cache._lock:
+        entries = sorted((ts, key, value) for key, (ts, value) in _log_cache._load().items())
+
+    def on_sale_lately(value: dict) -> bool:
+        edge = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=WARM_SALE)
+        try:
+            return any((r["deal"].get("cut") or 0) > 0 and _timestamp(r["timestamp"]) > edge
+                       for r in value.get("log", [])[-8:])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False
+    old = [int(key) for ts, key, value in entries
+           if WARM_AFTER * DAY < now - ts < LOG_DAYS * DAY and key.isdigit() and on_sale_lately(value)]
+    ids = _resolve_ids(old) if old else {}
+    todo = [a for a in old if a in ids][: max(0, budget_left() - RESERVE)]
+
+    def refresh(a):
+        return bool(budget_left() > RESERVE and _game_log(a, ids[a]))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = sum(pool.map(refresh, todo))
+    # logs past their time stay in the file otherwise: nothing reads them again
+    db().execute("DELETE FROM kv WHERE ns=? AND ts<?", (_log_cache.ns, now - 2 * LOG_DAYS * DAY))
+    return done
 
 
 NEW_LOGS = 5000     # first-time price logs per run beyond the shortlist: in practice ITAD's call budget decides

@@ -100,3 +100,23 @@ def test_likes_are_kept_and_taken_back():
     assert prefs.likes() == {777} and 777 not in prefs.interest()
     prefs.unlike(777)
     assert prefs.likes() == set()
+
+
+def test_inside_a_verdict_the_hotter_and_deeper_price_comes_first():
+    from steamsift.itad import History
+    from steamsift.recommender import calibrate
+    import datetime as dt
+    ago = lambda n: (dt.date.today() - dt.timedelta(days=n)).isoformat()            # noqa: E731
+    lib, meta = racing_fan()
+    cands = {n: item(n, f"Racer {n}", cut=cut, price=price) for n, cut, price in ((60, 75, 1000), (61, 75, 1000),
+                                                                                 (62, 25, 3000))}
+    ctx = make_ctx(lib, meta, {}, cands)
+    recs = {r.item.appid: r for r in (ctx.rec(i, False) for i in cands.values())}
+    base = dict(covered_days=900, regular_cents=4000, sales_2y=8, gap_days=45, low_2y_cents=1000)
+    recs[60].hist = History(75, runs=[[ago(n), 2000] for n in (400, 310, 220, 130, 45)], **base)   # never this low
+    recs[61].hist = History(75, runs=[[ago(n), 1000] for n in (400, 310, 220, 130, 45)], **base)   # every 6 weeks
+    recs[62].hist = History(25, covered_days=900, regular_cents=4000, sales_2y=8, gap_days=45, low_2y_cents=3000,
+                            runs=[[ago(n), 3000] for n in (400, 310, 220, 130, 45)])
+    calibrate(list(recs.values()))
+    assert recs[60].pick == recs[61].pick == recs[62].pick                      # the same game to you
+    assert recs[60].order > recs[61].order > recs[62].order                     # rare, usual, usual and shallow
