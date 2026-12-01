@@ -592,7 +592,8 @@ class HelpScreen(ModalScreen[None]):
 
 
 HELP = (
-    ("tu_h_move", (("↑ ↓  j k", "tu_h_rows"), ("g  G", "tu_h_ends"), ("1 2  ← →  tab", "tu_h_tabs"))),
+    ("tu_h_move", (("↑ ↓  j k", "tu_h_rows"), ("J K  shift ↑ ↓", "tu_h_groups"), ("ctrl d  ctrl u", "tu_h_half"),
+                   ("g  G", "tu_h_ends"), ("1 2  ← →  tab", "tu_h_tabs"))),
     ("tu_h_game", (("enter  o", "tu_h_open"), ("i", "tu_h_itad"), ("b", "tu_h_bundle"),
                    ("t", "tu_h_target"), ("l", "tu_h_like"), ("x", "tu_h_hide"), ("X", "tu_h_own"), ("u", "tu_h_undo"))),
     ("tu_h_list", (("a", "tu_h_all"), ("d", "tu_h_details"), ("/", "tu_h_search"), ("f", "tu_h_filters"), ("s  S", "tu_h_sort"), ("0", "tu_h_reset"),
@@ -778,7 +779,7 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
 
     out.append("\n")
     if i.review_count:
-        out.append(t("reviews_of", pct=i.review_pct, n=num(i.review_count)) + "\n", style=INK)
+        out.append(t("tu_reviews", pct=i.review_pct, n=num(i.review_count)) + "\n", style=INK)
     if status:
         out.append(status + "\n", style=VERDICT["family"])
     why = getattr(row, "why", "")
@@ -796,7 +797,9 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
 
 def engine_days(ts: int) -> str:
     secs = ts - time.time()
-    return t("tu_ends_h", n=max(1, round(secs / 3600))) if secs < 86400 else t("tu_ends_d", n=round(secs / 86400))
+    if secs < 86400:
+        return t("tu_ends_h", n=max(1, round(secs / 3600)))
+    return t("tu_ends_1") if round(secs / 86400) == 1 else t("tu_ends_d", n=round(secs / 86400))
 
 
 class Details(VerticalScroll):
@@ -953,6 +956,8 @@ class SiftApp(App):
         Binding("escape", "escape", show=False),
         Binding("j", "cursor(1)", show=False),
         Binding("k", "cursor(-1)", show=False),
+        Binding("J", "cursor_group(1)", show=False),
+        Binding("K", "cursor_group(-1)", show=False),
         Binding("g", "cursor_end(0)", show=False),
         Binding("G", "cursor_end(1)", show=False),
         Binding("left,left_square_bracket,shift+tab", "step_tab(-1)", show=False, priority=True),
@@ -1212,10 +1217,13 @@ class SiftApp(App):
         if getattr(self, "update_to", ""):
             right.append(t("tu_update", v=self.update_to) + "  ", style=f"bold {ACCENT}")
         if self.tab in WORTH_TABS and self.data is not None:
-            mode = t("tu_everything") if self.everything else t("tu_worth", n=num(self._all.get(self.tab, 0)))
-            if self.screen.has_class("narrow"):
-                mode = mode.split(" · ")[-1]
-            right.append(mode + "  ", style=Style(color=MUTED, meta={"@click": "app.everything"}))
+            # two words, the one in force in white: a (or a click) switches
+            start = len(right)
+            right.append(t("tu_scope_worth"), style=MUTED if self.everything else f"bold {INK}")
+            right.append("  " + t("tu_scope_all", n=num(self._all.get(self.tab, 0))),
+                         style=f"bold {INK}" if self.everything else MUTED)
+            right.stylize(Style(meta={"@click": "app.everything"}), start, len(right))
+            right.append("   ")
         if self.tab == "wish" and self.data is not None and getattr(self, "_split", (0, 0))[1]:
             right.append(t("tu_wish_split", a=num(self._split[0]), b=num(self._split[1])) + "  ", style=MUTED)
         chips = self.view.chips()
@@ -1225,8 +1233,10 @@ class SiftApp(App):
             right.append(" · ".join(chips) + "  ", style=VERDICT["meh"])
         if self.query_text:
             right.append(f"“{self.query_text}”  ", style=INK)
-        right.append(t("tu_sorted", by=t(f"ui_sort_{self.sort}")), style=MUTED)
-        right.stylize(Style(meta={"@click": "app.sort(1)"}))
+        if self.sort != "deal":             # the usual order needs no words
+            start = len(right)
+            right.append(t("tu_sorted", by=t(f"ui_sort_{self.sort}")), style=INK)
+            right.stylize(Style(meta={"@click": "app.sort(1)"}), start, len(right))
         stamp = len(right)
         if (self.dlc_error if self.tab == "dlc" else self.refresh_error) and self.data is not None:
             right.append("  " + t("tu_cached"), style=VERDICT["meh"])
@@ -1234,13 +1244,13 @@ class SiftApp(App):
             right.append("  " + t("ui_updating"), style=f"{DIM} italic")
         elif self.data and self.data.saved_at:
             updated_at = self.data.dlc_at if self.tab == "dlc" and self.data.dlc_at else self.data.saved_at
-            right.append("  " + t("tu_updated", at=time.strftime("%H:%M", time.localtime(updated_at))),
-                         style=MUTED)
-            pending = " · " + t("tu_pending", n=num(self.data.pending))
-            if self.data.pending and self.tab != "dlc" and \
-                    len(line.plain) + len(right.plain) + len(pending) + 2 <= max(40, self.size.width - 4):
-                right.append(pending, style=DIM)
+            right.append("  " + time.strftime("%H:%M", time.localtime(updated_at)), style=MUTED)
+            total = len(self.recs["picks"]) + len(self.recs["wish"])
+            if self.data.pending and total and self.tab != "dlc" and not self.screen.has_class("narrow"):
+                done = max(0, min(99, round(100 * (1 - self.data.pending / total))))
+                right.append("  " + t("tu_pending", n=done), style=DIM)
         right.stylize(Style(meta={"@click": "app.refresh"}), stamp, len(right))
+        right.rstrip()
         width = max(40, self.size.width - 4)
         gap = width - len(line.plain) - len(right.plain)
         if gap < 2:
@@ -1252,13 +1262,12 @@ class SiftApp(App):
 
     def _keys(self) -> None:
         line = Text()
-        keys = [("enter", "tu_k_open"), ("/", "tu_k_search"), ("f", "tu_k_filters"),
-                ("s", "tu_k_sort"), ("r", "tu_k_refresh"), ("t", "tu_k_target"), ("x", "tu_k_hide"),
-                ("?", "tu_k_keys"), ("q", "tu_k_quit")]
+        # the few keys a day needs; the rest are one key away under ?
+        own = ("t", "tu_k_target") if self.tab == "wish" else ("l", "tu_k_like")
+        keys = [("enter", "tu_k_open"), ("/", "tu_k_search"), ("f", "tu_k_filters"), own, ("x", "tu_k_hide"),
+                ("?", "tu_k_keys")]
         if self.screen.has_class("narrow"):
-            keys = [("d", "tu_k_details"), *[k for k in keys if k[0] not in ("x", "s", "t")]]
-        elif self.size.width >= self.MEDIUM:
-            keys.insert(6, ("l", "tu_k_like"))
+            keys = [("d", "tu_k_details"), *[k for k in keys if k[0] not in ("x", "l", "t")]]
         for key, label in keys:
             start = len(line)
             line.append(key, style=f"bold {INK}")
@@ -1376,10 +1385,10 @@ class SiftApp(App):
                 visible = [r for r in visible if worth_it(r)]
             self._shown[tab] = len(visible)
             self._rows[tab] = visible
+            table.bold = "game"
             table.set_rows([str(r.item.appid) for r in visible],
-                           lambda index, rows=visible, tab=tab: self._cells(
-                               rows[index], tab, wish, not index or _group(rows[index]) != _group(rows[index - 1])),
-                           keep=table.cursor_key)
+                           lambda index, first, rows=visible, tab=tab: self._cells(rows[index], tab, wish, first),
+                           keep=table.cursor_key, groups=[_group(r) for r in visible])
         self._show_current()
         self._header()
         self._keys()
@@ -1473,6 +1482,10 @@ class SiftApp(App):
         if self.data is None or self._typing():
             return
         self._table().action_move(d)
+
+    def action_cursor_group(self, d: int) -> None:
+        if not self._typing():
+            self._table().action_group(d)
 
     def action_cursor_end(self, last: int) -> None:
         if self.data is None or self._typing():

@@ -91,7 +91,7 @@ def test_flags_round_trip_through_a_macro(tags):
 
 def test_chips_read_like_a_sentence(tags):
     q = query.parse("-b 2 -g indie --lowest --min-rating 90")
-    assert q.chips() == ["≤ $2.00", "★ record low", "indie", "≥ 90% positive"]
+    assert q.chips() == ["≤ $2.00", "record low", "indie", "≥ 90% positive"]
 
 
 def test_macros_save_expand_combine_and_remove(tags):

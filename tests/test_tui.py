@@ -722,10 +722,10 @@ def test_deals_open_on_the_worth_it_list(monkeypatch):
         async with app.run_test(size=(150, 40)) as pilot:
             await ready(pilot, app)
             assert rows(app) == ["Rally Kings"]
-            assert "Deals 1" in header(app) and "worth it · a: all 3" in header(app)
+            assert "Deals 1" in header(app) and "worth it  all 3" in header(app)
             await pilot.press("a")
             assert set(rows(app)) == {"Rally Kings", "Night Drive", "Fear House"}
-            assert "all deals" in header(app)
+            assert "worth it  all 3" in header(app)
             await pilot.press("a")
             prefs.hide(60, "Rally Kings", "taste")
             app.refill()

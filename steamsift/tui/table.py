@@ -20,6 +20,7 @@ from textual.strip import Strip
 from .theme import MUTED
 
 CURSOR_BG = "#1c1c1c"
+MARGIN = 3
 HOVER_BG = "#0b0b0b"
 
 
@@ -36,6 +37,10 @@ class DealList(ScrollView, can_focus=True):
         Binding("down", "move(1)", show=False),
         Binding("pageup", "page(-1)", show=False),
         Binding("pagedown", "page(1)", show=False),
+        Binding("ctrl+u", "half(-1)", show=False),
+        Binding("ctrl+d", "half(1)", show=False),
+        Binding("shift+up", "group(-1)", show=False),
+        Binding("shift+down", "group(1)", show=False),
         Binding("home", "end(0)", show=False),
         Binding("end", "end(1)", show=False),
         Binding("enter", "select", show=False),
@@ -63,8 +68,10 @@ class DealList(ScrollView, can_focus=True):
         self.keys: list[str] = []
         self.cursor_row = 0
         self._hover = -1
-        self._cells: Callable[[int], list[Text]] = lambda index: []
-        self._cache: dict[int, list[Text]] = {}
+        self.groups: list[str] = []      # one label per row: rows of one group stand together (set_rows)
+        self.bold = ""                    # the column written in bold on the cursor's row
+        self._cells: Callable[[int, bool], list[Text]] = lambda index, first: []
+        self._cache: dict[tuple[int, bool], list[Text]] = {}
         self._strips: dict[tuple, Strip] = {}
         self._index: dict[str, int] | None = None
 
@@ -76,10 +83,12 @@ class DealList(ScrollView, can_focus=True):
         self._strips.clear()
         self.refresh()
 
-    def set_rows(self, keys: list[str], cells: Callable[[int], list[Text]], keep: str | None = None) -> None:
-        """Swap the list. `cells(index)` builds one row's cells when it first scrolls into view.
+    def set_rows(self, keys: list[str], cells: Callable[[int, bool], list[Text]], keep: str | None = None,
+                 groups: list[str] | None = None) -> None:
+        """Swap the list. `cells(index, first)` builds one row's cells when it first scrolls into view; `first`
+        says the row opens its group, or is the top row on screen (so the group's name is always in view).
         The cursor stays on the row with key `keep` when it is still there, else goes to the top."""
-        self.keys, self._cells = keys, cells
+        self.keys, self._cells, self.groups = keys, cells, groups or []
         self._cache.clear()
         self._strips.clear()
         self._index = None
@@ -106,12 +115,16 @@ class DealList(ScrollView, can_focus=True):
     def cursor_key(self) -> str | None:
         return self.keys[self.cursor_row] if 0 <= self.cursor_row < len(self.keys) else None
 
-    def get_row_at(self, index: int) -> list[Text]:
-        row = self._cache.get(index)
+    def _opens_group(self, index: int) -> bool:
+        return not index or index >= len(self.groups) or self.groups[index] != self.groups[index - 1]
+
+    def get_row_at(self, index: int, top: bool = False) -> list[Text]:
+        first = top or self._opens_group(index)
+        row = self._cache.get((index, first))
         if row is None:
             if len(self._cache) > 400:
                 self._cache.clear()
-            row = self._cache[index] = self._cells(index)
+            row = self._cache[index, first] = self._cells(index, first)
         return row
 
     # ---------------------------------------------------------------- drawing
@@ -140,7 +153,7 @@ class DealList(ScrollView, can_focus=True):
         if y and not 0 <= index < len(self.keys):
             return Strip.blank(width, self.rich_style)
         background = CURSOR_BG if index == self.cursor_row else HOVER_BG if index == self._hover else ""
-        key = (index, background, width)
+        key = (index, background, width, y == 1)
         strip = self._strips.get(key)
         if strip is None:
             base = self.rich_style
@@ -148,7 +161,13 @@ class DealList(ScrollView, can_focus=True):
                 line = self._line([label for _, label, _ in self.columns])
                 line.stylize_before(Style(color=MUTED))
             else:
-                line = self._line(self.get_row_at(index), background)
+                cells = self.get_row_at(index, top=y == 1)
+                if index == self.cursor_row and self.bold:
+                    cells = [c.copy() if k == self.bold else c for c, (k, _, _) in zip(cells, self.columns)]
+                    for c, (k, _, _) in zip(cells, self.columns):
+                        if k == self.bold:
+                            c.stylize(Style(bold=True), 0, len(c.plain.split("  ")[0]))
+                line = self._line(cells, background)
             segments = [Segment(text, base + style if style else base) for text, style, _ in
                         line.render(self.app.console)]
             fill = base + Style(bgcolor=background) if background else base
@@ -168,10 +187,11 @@ class DealList(ScrollView, can_focus=True):
         if height <= 1:
             return
         top = round(self.scroll_offset.y)
-        if self.cursor_row < top:
-            self.scroll_to(y=self.cursor_row, animate=False, immediate=True)
-        elif self.cursor_row > top + height - 2:
-            self.scroll_to(y=self.cursor_row + 2 - height, animate=False, immediate=True)
+        margin = min(MARGIN, max(0, (height - 2) // 2))      # the rows above and below the cursor stay in view
+        if self.cursor_row < top + margin:
+            self.scroll_to(y=max(0, self.cursor_row - margin), animate=False, immediate=True)
+        elif self.cursor_row > top + height - 2 - margin:
+            self.scroll_to(y=self.cursor_row + 2 - height + margin, animate=False, immediate=True)
 
     def move_cursor(self, row: int) -> None:
         if not self.keys:
@@ -188,6 +208,18 @@ class DealList(ScrollView, can_focus=True):
 
     def action_page(self, d: int) -> None:
         self.move_cursor(self.cursor_row + d * max(1, self.scrollable_content_region.height - 2))
+
+    def action_half(self, d: int) -> None:
+        self.move_cursor(self.cursor_row + d * max(1, (self.scrollable_content_region.height - 1) // 2))
+
+    def action_group(self, d: int) -> None:
+        """To the first row of the next group, or back to the start of this one and then the one before."""
+        row = self.cursor_row
+        if d > 0:
+            row = next((i for i in range(row + 1, len(self.keys)) if self._opens_group(i)), len(self.keys) - 1)
+        else:
+            row = next((i for i in range(row - 1, -1, -1) if self._opens_group(i)), 0)
+        self.move_cursor(row)
 
     def action_end(self, last: int) -> None:
         self.move_cursor(len(self.keys) - 1 if last else 0)
