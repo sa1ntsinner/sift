@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib
 import sqlite3
 import time
+from pathlib import Path
 import webbrowser
 from dataclasses import replace
 
@@ -22,10 +23,10 @@ from textual.widgets.option_list import Option
 from textual.worker import get_current_worker
 
 from .. import config, engine, itad, net, prefs, query as qry
-from ..i18n import date, day_month, num, t
+from ..i18n import date, day_month, lang, num, t
 from ..recommender import Rec, Verdict, short_name, verdict as judge, vote
 from ..steam import Item
-from .theme import ACCENT, BASE_CSS, INK, MUTED, DIM, VERDICT, THEMES
+from .theme import ACCENT, BASE_CSS, CHIP, INK, MUTED, DIM, VERDICT, THEMES
 from .state import Data, REFRESH_AFTER, load_snapshot, save_snapshot
 from .table import DealList
 
@@ -705,8 +706,27 @@ def sale_bars(hist, width: int, colour: str) -> Text:
     return out
 
 
-def render_details(row, status: str = "", width: int = 44, target: str = "") -> Text:
-    """The game, its price, the verdict with its reason, two years of sales, then everything else."""
+def compact(n: int) -> str:
+    """45325 -> '45k': a review count is read as a size, not as a number."""
+    if n < 1000:
+        return str(n)
+    unit = ("k", "M") if lang() != "ru" else ("\u202fтыс.", "\u202fмлн")
+    return f"{n / 1e6:.1f}".rstrip("0").rstrip(".") + unit[1] if n >= 1e6 else f"{n // 1000}{unit[0]}"
+
+
+def fitted(facts: list[str], width: int) -> str:
+    """Facts joined by dots, a new line started between two facts and never inside one."""
+    lines = [""]
+    for fact in facts:
+        if lines[-1] and len(lines[-1]) + 3 + len(fact) > width:
+            lines.append("")
+        lines[-1] += (" · " if lines[-1] else "") + fact
+    return "\n".join(lines)
+
+
+def render_details(row, status: str = "", width: int = 44, target: str = "", tags: bool = True) -> Text:
+    """The game, its price, the verdict with its reason and what to do, two years of sales, the reviews.
+    `tags`: the list has no room for the tags of yours the game has, so they go here."""
     from ..notify.cards import notes_for
     i: Item = row.item
     v = verdict_of(row)
@@ -740,8 +760,9 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
     if target:
         out.append(target + "\n", style=ACCENT)
     if v.kind:
-        out.append("\n" + t(f"vd_{v.kind}") + "\n", style=f"bold {colour}")
-        out.append(t(f"vr_{v.reason}", n=v.value) + "\n", style=INK)
+        out.append("\n" + t(f"vd_{v.kind}"), style=f"bold {colour}")
+        reason = t(f"vr_{v.reason}", n=v.value)     # beside the word when it fits there, else on its own lines
+        out.append(("  " if len(t(f"vd_{v.kind}")) + 2 + len(reason) <= width else "\n") + reason + "\n", style=MUTED)
         h = row.hist
         if i.cut > 0:
             gap = h.gap_days if h else 0
@@ -750,10 +771,6 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
                                   n=gap)) + "\n", style=f"bold {INK}")
             if v.kind in ("great", "ok") and forecast_line(row):
                 out.append(forecast_line(row) + "\n", style=MUTED)
-        if h and h.by_price() and i.cut > 0 and h.now_cents(i.cut) <= h.low_2y_cents + h.tolerance(h.now_cents(i.cut)):
-            now = h.now_cents(i.cut)
-            seen = h.times_at(now)
-            out.append((t("tu_seen", n=seen, d=h.last_at(now)) if seen else t("tu_seen_never")) + "\n", style=MUTED)
 
     h = row.hist
     if h and h.covered_days and not h.sales_2y:
@@ -762,17 +779,12 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
         out.append("\n")
         bars = max(16, width - 2)
         out.append_text(sale_bars(h, bars, colour))
-        ago, now = t("tu_2y_ago"), t("tu_now")
-        out.append("\n" + ago + " " * max(1, bars - len(ago) - len(now)) + now + "\n", style=DIM)
-        line = t("tu_sales_2y", n=h.sales_2y)
+        facts = [t("tu_sales_2y", n=h.sales_2y)]            # the chart's own labels carry the cuts and the best one
         if h.gap_days:
-            line += ", " + t("tu_every", n=h.gap_days)
-        out.append(line + "\n", style=MUTED)
-        cuts = [t("tu_usually", n=h.typical_cut)] if h.typical_cut else []
-        if h.best_cut:
-            cuts.append(t("tu_best", n=h.best_cut))
-        if cuts:
-            out.append(" · ".join(cuts) + "\n", style=MUTED)
+            facts.append(t("tu_every", n=h.gap_days))
+        if h.typical_cut:
+            facts.append(t("tu_usually", n=h.typical_cut))
+        out.append("\n" + fitted(facts, width) + "\n", style=MUTED)
         if h.since_last_days and i.cut <= 0:
             out.append(t("tu_since_last", n=h.since_last_days) + "\n", style=MUTED)
     elif h and h.best_cut:
@@ -780,10 +792,10 @@ def render_details(row, status: str = "", width: int = 44, target: str = "") -> 
 
     out.append("\n")
     if i.review_count:
-        out.append(t("tu_reviews", pct=i.review_pct, n=num(i.review_count)) + "\n", style=INK)
+        out.append(t("tu_reviews", pct=i.review_pct, n=compact(i.review_count)) + "\n", style=INK)
     if status:
         out.append(status + "\n", style=VERDICT["family"])
-    why = getattr(row, "why", "")
+    why = getattr(row, "why", "") if tags else ""
     if why:
         out.append(why + "\n", style=MUTED)
     if isinstance(row, Rec):
@@ -826,13 +838,13 @@ class Details(VerticalScroll):
                 self.images = False
         yield Static(id="info")
 
-    def show(self, row, status: str = "", target: str = "") -> None:
+    def show(self, row, status: str = "", target: str = "", tags: bool = True) -> None:
         info = self.query_one("#info", Static)
         if row is None:
             info.update(Text(""))
             return
         self._appid = row.item.appid
-        info.update(render_details(row, status, max(30, self.size.width - 5 or 44), target))
+        info.update(render_details(row, status, max(30, (self.size.width or 49) - 5), target, tags))
         if self.images:
             self.fetch_cover(row.item.appid, row.item.cover)
 
@@ -918,7 +930,10 @@ class SiftApp(App):
     AUTO_FOCUS = None          # never focus a widget implicitly: stray terminal replies must not become typing
     ENABLE_COMMAND_PALETTE = False
     CSS = BASE_CSS + """
-    #header { height: 1; padding: 0 2; margin-bottom: 1; }
+    #top { height: 2; }
+    #logo { width: 11; height: 2; margin: 0 1 0 2; }
+    #header { height: 1; width: 1fr; padding: 0 2; }
+    #top.drawn #header { padding-left: 1; }
     #search { display: none; height: 1; margin: 0 2 1 2; border: none; padding: 0 1; background: $panel; }
     #search:focus { border: none; }
     #search.show { display: block; }
@@ -1006,7 +1021,14 @@ class SiftApp(App):
         self._header()
 
     def compose(self) -> ComposeResult:
-        yield Static(id="header")
+        with Horizontal(id="top"):
+            # the site's mark and lettering, where the terminal draws pixels; the word in green everywhere else
+            if cover_mode(self.images) in ("sixel", "tgp"):
+                try:
+                    yield image_widget(cover_mode(self.images))(id="logo")
+                except Exception:  # noqa: BLE001 - no picture: the header writes the name itself
+                    pass
+            yield Static(id="header")
         yield Input(placeholder=t("tu_search_ph"), id="search", disabled=True, compact=True)
         with Vertical(id="loading-box"):
             yield LoadingIndicator()
@@ -1023,6 +1045,13 @@ class SiftApp(App):
         for th in THEMES:
             self.register_theme(th)
         self.theme = "sift"
+        for logo in self.query("#logo"):
+            try:
+                from PIL import Image as PILImage
+                logo.image = PILImage.open(Path(__file__).parent.parent / "data" / "logo.png")
+                self.query_one("#top").add_class("drawn")
+            except Exception:  # noqa: BLE001
+                logo.remove()
         self.query_one("#views").display = False
         self._layout()
         self._header()
@@ -1205,31 +1234,33 @@ class SiftApp(App):
 
     def _header(self) -> None:
         line = Text()
-        line.append("sift", style=f"bold {ACCENT}")
-        line.append("   ")
+        if not self.query("#top.drawn"):
+            line.append("sift", style=f"bold {ACCENT}")
+            line.append("   ")
         for tab in self.tabs:
             start = len(line)
             label = t(TAB_LABEL[tab])
             count = self._shown.get(tab)
-            if tab == self.tab:
-                line.append(f"{label}", style=f"bold {INK} underline")
-            else:
-                line.append(f"{label}", style=MUTED)
+            on = tab == self.tab                    # the tab in force is a filled chip, the others plain words
+            line.append(f" {label}", style=f"bold {INK}" if on else MUTED)
             if count is not None and self.data is not None and (tab != "dlc" or self.dlc_loaded):
-                line.append(f" {count}", style=DIM if tab != self.tab else MUTED)
+                line.append(f" {count}", style=MUTED if on else DIM)
+            line.append(" ")
+            if on:
+                line.stylize_before(Style(bgcolor=CHIP), start, len(line))
             line.stylize(Style(meta={"@click": f"app.go_tab('{tab}')"}), start, len(line))
-            line.append("  " if self.screen.has_class("narrow") else "   ")
+            line.append("" if self.screen.has_class("narrow") else " ")
         right = Text()
         if getattr(self, "update_to", ""):
             right.append(t("tu_update", v=self.update_to) + "  ", style=f"bold {ACCENT}")
         if self.tab in WORTH_TABS and self.data is not None:
             # two words, the one in force in white: a (or a click) switches
             start = len(right)
-            right.append(t("tu_scope_worth"), style=MUTED if self.everything else f"bold {INK}")
-            right.append("  " + t("tu_scope_all", n=num(self._all.get(self.tab, 0))),
-                         style=f"bold {INK}" if self.everything else MUTED)
+            for on, word in ((not self.everything, t("tu_scope_worth")),
+                             (self.everything, t("tu_scope_all", n=num(self._all.get(self.tab, 0))))):
+                right.append(f" {word} ", style=f"bold {INK} on {CHIP}" if on else MUTED)
             right.stylize(Style(meta={"@click": "app.everything"}), start, len(right))
-            right.append("   ")
+            right.append("  ")
         if self.tab == "wish" and self.data is not None and getattr(self, "_split", (0, 0))[1]:
             right.append(t("tu_wish_split", a=num(self._split[0]), b=num(self._split[1])) + "  ", style=MUTED)
         chips = self.view.chips()
@@ -1249,12 +1280,12 @@ class SiftApp(App):
         elif self.loading or (self.tab == "dlc" and self._dlc_loading):
             right.append("  " + t("ui_updating"), style=f"{DIM} italic")
         elif self.data and self.data.saved_at:
-            updated_at = self.data.dlc_at if self.tab == "dlc" and self.data.dlc_at else self.data.saved_at
-            right.append("  " + time.strftime("%H:%M", time.localtime(updated_at)), style=MUTED)
             total = len(self.recs["picks"]) + len(self.recs["wish"])
             if self.data.pending and total and self.tab != "dlc" and not self.screen.has_class("narrow"):
-                done = max(0, min(99, round(100 * (1 - self.data.pending / total))))
-                right.append("  " + t("tu_pending", n=done), style=DIM)
+                # price logs still on their way: a thin line that fills up and goes away
+                done = max(0, min(7, round(8 * (1 - self.data.pending / total))))
+                right.append("  " + "━" * done, style=MUTED)
+                right.append("━" * (8 - done), style=DIM)
         right.stylize(Style(meta={"@click": "app.refresh"}), stamp, len(right))
         right.rstrip()
         width = max(40, self.size.width - 4)
@@ -1268,15 +1299,13 @@ class SiftApp(App):
 
     def _keys(self) -> None:
         line = Text()
-        # the few keys a day needs; the rest are one key away under ?
-        own = ("t", "tu_k_target") if self.tab == "wish" else ("l", "tu_k_like")
-        keys = [("enter", "tu_k_open"), ("/", "tu_k_search"), ("f", "tu_k_filters"), own, ("x", "tu_k_hide"),
-                ("?", "tu_k_keys")]
+        # three keycaps: the keys nobody guesses. Arrows and enter need no words; the rest is under ?
+        keys = [("/", "tu_k_search"), ("f", "tu_k_filters"), ("?", "tu_k_keys")]
         if self.screen.has_class("narrow"):
-            keys = [("d", "tu_k_details"), *[k for k in keys if k[0] not in ("x", "l", "t")]]
+            keys.insert(0, ("d", "tu_k_details"))
         for key, label in keys:
             start = len(line)
-            line.append(key, style=f"bold {INK}")
+            line.append(f" {key} ", style=f"bold {INK} on {CHIP}")
             line.append(f" {t(label)}", style=MUTED)
             action = {"enter": "open", "/": "search", "f": "filters", "s": "sort(1)", "r": "refresh",
                       "x": "hide('taste')", "l": "like", "?": "help", "q": "quit", "d": "details", "t": "target"}[key]
@@ -1330,8 +1359,6 @@ class SiftApp(App):
                 cols.append("taste")
             if tab != "picks" or narrow or self.size.width >= self.BOTH:
                 cols.append("why")
-        if not narrow:
-            cols.append("reviews")
         return tuple(cols)
 
     def _columns(self, refill: bool = True) -> None:
@@ -1342,18 +1369,9 @@ class SiftApp(App):
         if (cols, widths) == getattr(self, "_laid", None):
             return
         self._laid, self._cols = (cols, widths), cols
-        heads = {"verdict": ("", widths[1], "left"), "price": (t("col_price"), widths[0], "right"),
-                 "cut": ("%", 5, "right"), "taste": (t("tu_col_taste"), 24, "left"),
-                 "why": (t("tu_col_why"), 22, "left"), "reviews": (t("tu_col_reviews"), 5, "right")}
+        fixed = {"verdict": widths[1], "price": widths[0], "cut": 5, "taste": 24, "why": 22}
         for tab in TABS:
-            columns = []
-            for key in cols[tab]:
-                if key == "game":
-                    columns.append((key, Text(t("col_game") if tab != "dlc" else t("col_dlc")), None))
-                else:
-                    label, width, justify = heads[key]
-                    columns.append((key, Text(label, justify=justify), width))
-            self.query_one(f"#t-{tab}", DealList).set_columns(columns)
+            self.query_one(f"#t-{tab}", DealList).set_columns([(key, Text(""), fixed.get(key)) for key in cols[tab]])
         if refill and self.data is not None:
             self.refill()
 
@@ -1420,7 +1438,6 @@ class SiftApp(App):
             "game": name,
             "taste": Text(getattr(r, "why", ""), style=MUTED, overflow="ellipsis", no_wrap=True),
             "why": Text(why_text(r, v), style=MUTED, overflow="ellipsis", no_wrap=True),
-            "reviews": Text(f"{i.review_pct}%" if i.review_count else "—", style=MUTED, justify="right"),
         }
         return [cells[c] for c in self._cols[tab]]
 
@@ -1438,7 +1455,7 @@ class SiftApp(App):
                 from ..ui import money
                 target = t("tu_target_low") if want["price_cents"] is None else \
                     t("tu_target_at", price=money(want["price_cents"] / 100))
-        self.query_one(f"#d-{tab}", Details).show(row, status, target)
+        self.query_one(f"#d-{tab}", Details).show(row, status, target, "taste" not in self._cols.get(tab, ()))
         empty = self.query_one("#empty", Static)
         nothing = self.data is not None and not self._shown.get(tab) and (tab != "dlc" or self.dlc_loaded)
         if nothing:
@@ -1468,13 +1485,6 @@ class SiftApp(App):
     @on(DealList.Selected)
     def selected(self) -> None:
         self.action_open()
-
-    @on(DealList.HeaderClicked)
-    def sort_column(self, event: DealList.HeaderClicked) -> None:
-        sort = {"verdict": "deal", "price": "price", "cut": "cut", "reviews": "rating"}.get(event.column)
-        if sort:
-            self.view.sort = sort
-            self.refill()
 
     def _focus_table(self) -> None:
         self._table().focus()

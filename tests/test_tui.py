@@ -355,12 +355,12 @@ def test_mouse_navigation_and_controls(data, monkeypatch):
             await pilot.click("#header", offset=(label + 2, 0))
             assert app.tab == "wish"
             assert rows(app, "wish") == ["Wished puzzle"]
-            await pilot.click("#t-wish", offset=(35, 1))
+            await pilot.click("#t-wish", offset=(35, 0))
             assert not opened, "a single click selects a game rather than opening a browser"
             await pilot.press("enter")
             assert opened and "/50/" in opened[-1]
             opened.clear()
-            await pilot.double_click("#t-wish", offset=(35, 1))
+            await pilot.double_click("#t-wish", offset=(35, 0))
             assert len(opened) == 1
             # The footer is an action bar, not just keyboard instructions.
             keys = str(app.query_one("#keys").render())
@@ -692,12 +692,13 @@ def test_long_game_names_keep_the_last_column_visible_at_every_width(data, width
             await ready(pilot, app)
             await app.workers.wait_for_complete()
             await pilot.pause()
-            head = app.query_one("#t-picks").render_line(0).text
-            # narrow: the reason replaces reviews · medium: the reason is in the details pane · wide: your tags
-            # beside the game, and from 172 columns the reason too
-            assert ("why" in head, "rev." in head) == {80: (True, False), 100: (False, True), 150: (False, True),
-                                                       180: (True, True)}[width]
-            assert ("your tags" in head) == (width >= 150)
+            cols = app._cols["picks"]
+            # narrow: the price's reason · medium: it is in the details pane · wide: your tags beside the game,
+            # and from 172 columns the reason too
+            assert ("why" in cols, "taste" in cols) == {80: (True, False), 100: (False, False), 150: (False, True),
+                                                        180: (True, True)}[width]
+            line = app.query_one("#t-picks").render_line(0).text
+            assert line.rstrip().endswith("…") or "A very long game name" in line
             if width == 180:
                 t = app.query_one("#t-picks")
                 assert "was 50% cheaper" in [t.get_row_at(i)[5].plain for i in range(t.row_count)]

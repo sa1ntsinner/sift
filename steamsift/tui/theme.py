@@ -14,6 +14,7 @@ VERDICT = {
     "wish": "#ff4fa8",      # wishlist mark
 }
 ACCENT = "#2bff88"
+CHIP = "#2a2a2a"      # the fill of a keycap, of the tab and of the choice in force
 
 SIFT = Theme(
     name="sift",

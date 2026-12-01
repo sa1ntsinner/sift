@@ -17,7 +17,6 @@ from textual.message import Message
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
 
-from .theme import MUTED
 
 CURSOR_BG = "#1c1c1c"
 MARGIN = 3
@@ -25,7 +24,8 @@ HOVER_BG = "#0b0b0b"
 
 
 class DealList(ScrollView, can_focus=True):
-    """A header line and one line per row. A click previews a row; Enter or a double click opens it."""
+    """One line per row, no header: a price or a name says what it is. A click previews a row; Enter or a double
+    click opens it."""
 
     DEFAULT_CSS = """
     DealList { height: 1fr; background: $background; padding: 0 0 0 1; scrollbar-size-vertical: 1;
@@ -55,12 +55,6 @@ class DealList(ScrollView, can_focus=True):
         def __init__(self, table: "DealList") -> None:
             super().__init__()
             self.table = table
-
-    class HeaderClicked(Message):
-        def __init__(self, table: "DealList", column: str) -> None:
-            super().__init__()
-            self.table = table
-            self.column = column
 
     def __init__(self, **kw) -> None:
         super().__init__(**kw)
@@ -92,7 +86,7 @@ class DealList(ScrollView, can_focus=True):
         self._cache.clear()
         self._strips.clear()
         self._index = None
-        self.virtual_size = Size(self.size.width, len(keys) + 1)
+        self.virtual_size = Size(self.size.width, len(keys))
         row = self.index_of(keep) if keep is not None else -1
         self._hover = -1
         self.cursor_row = max(0, row)
@@ -149,25 +143,21 @@ class DealList(ScrollView, can_focus=True):
 
     def render_line(self, y: int) -> Strip:
         width = self.scrollable_content_region.width
-        index = round(self.scroll_offset.y) + y - 1 if y else -1
-        if y and not 0 <= index < len(self.keys):
+        index = round(self.scroll_offset.y) + y
+        if not 0 <= index < len(self.keys):
             return Strip.blank(width, self.rich_style)
         background = CURSOR_BG if index == self.cursor_row else HOVER_BG if index == self._hover else ""
-        key = (index, background, width, y == 1)
+        key = (index, background, width, y == 0)
         strip = self._strips.get(key)
         if strip is None:
             base = self.rich_style
-            if y == 0:
-                line = self._line([label for _, label, _ in self.columns])
-                line.stylize_before(Style(color=MUTED))
-            else:
-                cells = self.get_row_at(index, top=y == 1)
-                if index == self.cursor_row and self.bold:
-                    cells = [c.copy() if k == self.bold else c for c, (k, _, _) in zip(cells, self.columns)]
-                    for c, (k, _, _) in zip(cells, self.columns):
-                        if k == self.bold:
-                            c.stylize(Style(bold=True), 0, len(c.plain.split("  ")[0]))
-                line = self._line(cells, background)
+            cells = self.get_row_at(index, top=y == 0)
+            if index == self.cursor_row and self.bold:
+                cells = [c.copy() if k == self.bold else c for c, (k, _, _) in zip(cells, self.columns)]
+                for c, (k, _, _) in zip(cells, self.columns):
+                    if k == self.bold:
+                        c.stylize(Style(bold=True), 0, len(c.plain.split("  ")[0]))
+            line = self._line(cells, background)
             segments = [Segment(text, base + style if style else base) for text, style, _ in
                         line.render(self.app.console)]
             fill = base + Style(bgcolor=background) if background else base
@@ -177,21 +167,21 @@ class DealList(ScrollView, can_focus=True):
         return strip
 
     def on_resize(self) -> None:
-        self.virtual_size = Size(self.size.width, len(self.keys) + 1)
+        self.virtual_size = Size(self.size.width, len(self.keys))
         self._show_cursor()
 
     # ---------------------------------------------------------------- cursor
 
     def _show_cursor(self) -> None:
         height = self.scrollable_content_region.height
-        if height <= 1:
+        if height <= 0:
             return
         top = round(self.scroll_offset.y)
-        margin = min(MARGIN, max(0, (height - 2) // 2))      # the rows above and below the cursor stay in view
+        margin = min(MARGIN, max(0, (height - 1) // 2))      # the rows above and below the cursor stay in view
         if self.cursor_row < top + margin:
             self.scroll_to(y=max(0, self.cursor_row - margin), animate=False, immediate=True)
-        elif self.cursor_row > top + height - 2 - margin:
-            self.scroll_to(y=self.cursor_row + 2 - height + margin, animate=False, immediate=True)
+        elif self.cursor_row > top + height - 1 - margin:
+            self.scroll_to(y=self.cursor_row + 1 - height + margin, animate=False, immediate=True)
 
     def move_cursor(self, row: int) -> None:
         if not self.keys:
@@ -207,10 +197,10 @@ class DealList(ScrollView, can_focus=True):
         self.move_cursor(self.cursor_row + d)
 
     def action_page(self, d: int) -> None:
-        self.move_cursor(self.cursor_row + d * max(1, self.scrollable_content_region.height - 2))
+        self.move_cursor(self.cursor_row + d * max(1, self.scrollable_content_region.height - 1))
 
     def action_half(self, d: int) -> None:
-        self.move_cursor(self.cursor_row + d * max(1, (self.scrollable_content_region.height - 1) // 2))
+        self.move_cursor(self.cursor_row + d * max(1, self.scrollable_content_region.height // 2))
 
     def action_group(self, d: int) -> None:
         """To the first row of the next group, or back to the start of this one and then the one before."""
@@ -231,8 +221,8 @@ class DealList(ScrollView, can_focus=True):
     # ---------------------------------------------------------------- mouse
 
     def _row_under(self, y: int) -> int:
-        index = round(self.scroll_offset.y) + y - 1
-        return index if y > 0 and 0 <= index < len(self.keys) else -1
+        index = round(self.scroll_offset.y) + y
+        return index if 0 <= index < len(self.keys) else -1
 
     def on_mouse_move(self, event: events.MouseMove) -> None:
         row = self._row_under(event.y)
@@ -250,14 +240,6 @@ class DealList(ScrollView, can_focus=True):
             return
         event.stop()
         self.focus()
-        if event.y == 0:
-            x = event.x - 1          # the left padding
-            for (key, _, _), width in zip(self.columns, self._widths()):
-                if x < width + 2:
-                    self.post_message(self.HeaderClicked(self, key))
-                    return
-                x -= width + 2
-            return
         row = self._row_under(event.y)
         if row >= 0:
             self.move_cursor(row)

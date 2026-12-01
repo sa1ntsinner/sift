@@ -55,7 +55,7 @@ sift = "steamsift.cli:entry"
 packages = ["steamsift", "steamsift.notify", "steamsift.tui"]
 
 [tool.setuptools.package-data]
-steamsift = ["data/*.json"]
+steamsift = ["data/*.json", "data/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

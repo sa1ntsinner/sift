@@ -3,7 +3,7 @@
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
-datas = collect_data_files("steamsift", includes=["data/*.json"])
+datas = collect_data_files("steamsift", includes=["data/*.json", "data/*.png"])
 datas += collect_data_files("textual")
 hidden = (collect_submodules("steamsift") + collect_submodules("textual")
           + collect_submodules("keyring.backends") + ["textual_image"])

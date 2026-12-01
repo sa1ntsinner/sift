@@ -62,7 +62,7 @@ def test_pyproject_entry_points_and_data():
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     scripts = meta["project"]["scripts"]
     assert scripts.get("sift") == "steamsift.cli:entry"
-    assert meta["tool"]["setuptools"]["package-data"]["steamsift"] == ["data/*.json"]
+    assert meta["tool"]["setuptools"]["package-data"]["steamsift"] == ["data/*.json", "data/*.png"]
     pkgs = set(meta["tool"]["setuptools"]["packages"])
     assert {"steamsift", "steamsift.notify", "steamsift.tui"} <= pkgs
     for pkg in pkgs:
