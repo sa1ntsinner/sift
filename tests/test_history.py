@@ -571,7 +571,6 @@ def test_call_budget_stops_before_the_rate_limit_and_keeps_old_logs(api, monkeyp
         itad._request(f"https://example.com/{n}")
     assert len(calls) == 3 and itad.budget_left() == 0
     # out of calls: an old log still gives a history, and the game is remembered as unfinished
-    gid = fixture("itad_ids.json")["883710"]
     itad._prices_cache.set(883710, {"best": 60, "low": 400, "regular": 1000})
     itad._log_cache.set(883710, {"log": [change(900, 0), change(50, 60), change(40, 0)], "fetched": 0})
     h = itad.history([883710], deep=[883710], cuts={883710: 60}, deals={})[883710]      # not in the deals list
