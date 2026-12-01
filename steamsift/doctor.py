@@ -127,9 +127,14 @@ def run_checks() -> list[Check]:
 
     if c.itad_api_key:
         ok = check_itad_key(c.itad_api_key)
-        add(Check(OK if ok else (WARN if ok is None else FAIL), "IsThereAnyDeal",
-                  t("dr_valid") if ok else (t("dr_network") if ok is None else t("dr_rejected")),
-                  "" if ok else "sift config set itad-key"))
+        from . import itad
+        limit, known = itad._limit()
+        if ok and known and limit < 300:        # an account without a confirmed e-mail: price logs come ten times slower
+            add(Check(WARN, "IsThereAnyDeal", t("dr_itad_slow", n=limit), "https://isthereanydeal.com/settings/"))
+        else:
+            add(Check(OK if ok else (WARN if ok is None else FAIL), "IsThereAnyDeal",
+                      t("dr_valid") if ok else (t("dr_network") if ok is None else t("dr_rejected")),
+                      "" if ok else "sift config set itad-key"))
     else:
         add(Check(INFO, "IsThereAnyDeal", t("dr_itad_optional"), "sift config set itad-key"))
 

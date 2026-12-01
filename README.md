@@ -57,7 +57,10 @@ start for 62% of sales and within two weeks for 77%.
 
 A game needs a year of price history to be judged by price. IsThereAnyDeal limits how many histories a key may fetch
 in five minutes, so after a long break sift fills them in over a few refreshes, the games you are likeliest to want
-first. Until then a game shows "record · little data", and the header says how many are left.
+first. Until then a game at its Steam record low shows as GREAT with "history to come", and a thin line in the
+header fills up as the histories arrive. Confirm the e-mail of your IsThereAnyDeal account: a key of a confirmed
+account gets about ten times as many calls, and `sift doctor` says when yours is the slow kind. Between sales sift
+keeps the histories it has fresh, so the next sale is judged from its first minute.
 
 ## Install
 
@@ -108,7 +111,7 @@ Deals opens on the games worth buying (HOT and GREAT); press `a` to see every di
 The wishlist shows every game on it: the discounted ones with their verdict, then the rest with when to expect a sale.
 A DLC tab for the games you own can be switched on in the filter panel (`f`, then `D`) or with `sift config set dlc-tab on`.
 Click a tab to switch views, click a game to preview it, or double-click to open it in Steam.
-The actions along the bottom are clickable too. Click the price, discount, verdict or review column to sort.
+The keys along the bottom are clickable too; `s` changes the order.
 Everything also works from the keyboard:
 
 | key | | key | |
