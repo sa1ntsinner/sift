@@ -124,7 +124,7 @@ def test_history_methods_and_tier_boundaries():
 
 @pytest.mark.parametrize("cut,h,extra,expected", [
     (80, History(80, raised_days=2), {}, Verdict("nope", "fake", 2)),
-    (80, History(80), {}, Verdict("ok", "atl_unknown", 80)),                  # no log: can't call it rare
+    (80, History(80), {}, Verdict("great", "atl_unknown", 80)),               # no log: can't call it rare
     (80, History(80, sales_2y=3, gap_days=200, covered_days=730), {}, Verdict("hot", "atl", 80)),
     (80, History(80, sales_2y=19, gap_days=43, covered_days=730), {}, Verdict("great", "returns", 43)),
     (80, History(80, sales_2y=14, covered_days=730), {}, Verdict("great", "returns", 52)),
@@ -539,8 +539,28 @@ def test_a_log_fetched_after_the_sale_began_is_complete(api, monkeypatch):
 
     assert run(started=now - 20 * 86400, fetched=now - 10 * 86400) == 0     # ten days old, but nothing is missing
     assert run(started=now - 86400, fetched=now - 2 * 86400) == 0           # no sale fits into the day between
-    assert run(started=now - 86400, fetched=now - 10 * 86400) == 1          # a sale may have come and gone: ask
+    # fetched before this sale began: the deals list says when it began and at what price, so nothing is asked
+    assert run(started=now - 86400, fetched=now - 10 * 86400) == 0
+    h = itad._from_cached(itad._hist_cache.get(883710))
+    assert h.points[-1][1] == 60 and h.low_2y_cents == 400 and len(h.runs) == 1     # the old sale, then this one
     assert 883710 not in itad.unfinished
+
+
+def test_a_carried_log_closes_the_sale_it_ended_on():
+    now = time.time()
+    def ago(days, cut):
+        stamp = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+        return {"timestamp": stamp.isoformat(), "shop": {"id": 61}, "deal": {"cut": cut, "regular": {"amountInt": 1000}}}
+    deal = itad.Deal(1, "g", 1, 75, 250, 1000, 250, now - 86400)
+    on_sale = [ago(400, 0), ago(60, 50)]                               # fetched while the last sale ran
+    rows = itad._carried(on_sale, deal)
+    assert [r["deal"]["cut"] for r in rows] == [0, 50, 0, 75]                # that sale ended, then this one began
+    h = itad.parse_history(rows, dt.date.today())
+    assert h.sales_2y == 1 and h.low_2y_cents == 250 and h.points[-1][1] == 75
+    short = itad._carried([ago(400, 0), ago(5, 50)], deal)             # five days ago: the same sale, deeper
+    assert [r["deal"]["cut"] for r in short] == [0, 50, 75]
+    assert itad._carried([ago(400, 0), ago(0, 75)], deal) is None      # the log already has today's price
+    assert itad._carried(on_sale, None) is None
 
 
 def test_call_budget_stops_before_the_rate_limit_and_keeps_old_logs(api, monkeypatch):
@@ -554,8 +574,7 @@ def test_call_budget_stops_before_the_rate_limit_and_keeps_old_logs(api, monkeyp
     gid = fixture("itad_ids.json")["883710"]
     itad._prices_cache.set(883710, {"best": 60, "low": 400, "regular": 1000})
     itad._log_cache.set(883710, {"log": [change(900, 0), change(50, 60), change(40, 0)], "fetched": 0})
-    deal = itad.Deal(883710, gid, 1, 60, 400, 1000, 300, time.time())
-    h = itad.history([883710], deep=[883710], cuts={883710: 60}, deals={883710: deal})[883710]
+    h = itad.history([883710], deep=[883710], cuts={883710: 60}, deals={})[883710]      # not in the deals list
     assert h.covered_days >= 900 and len(calls) == 3
     assert itad.unfinished == {883710} and itad._hist_cache.get(883710) is None
 

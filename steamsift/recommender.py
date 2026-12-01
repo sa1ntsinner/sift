@@ -248,6 +248,41 @@ def want(item: Item, affinity: float | None, is_wish: bool = False) -> float:
     return min(1.0, value + (0.15 if is_wish else 0))
 
 
+# What skipping a deal costs: the expected log of (the best price in sales starting within 180 days / today's
+# price). A linear model fitted on 12,300 past sale starts and tested on 5,300 later ones (sift-site
+# scripts/backtest/heat.py, 2026-12): rank correlation with what really happened 0.37, the verdicts alone 0.34, a
+# boosted model 0.41. Inside HOT its hottest quarter was followed by prices 43% higher (and the price was back
+# within 90 days in 38% of cases), its coolest quarter by the same price (back in 60%).
+HEAT = {"": -0.162, "under_usual": 0.295, "over_low": -0.29, "unseen": 0.028, "at_low": -0.028, "at_unseen": 0.092,
+        "at_under": 0.051, "depth": 0.082, "often": -0.307, "times": 0.246, "gap": 0.109}
+UNKNOWN_HEAT = -0.07    # a Steam low without a log yet: what a GREAT price costs to skip on average
+HEAT_POWER = 2.0    # the order inside a verdict: want × (expected price ratio) ** HEAT_POWER
+LAST_HOURS = 48     # a HOT price that ends within this many hours moves up: it is the last chance
+
+
+def heat(cut: int, hist: History | None, today: dt.date | None = None) -> float:
+    """Expected premium for skipping this price (log of the price ratio; 0 = it will be back at the same price,
+    0.3 = the next chance costs a third more, negative = waiting pays). 0 without a year of prices."""
+    if not hist or cut <= 0 or not hist.by_price():
+        return 0.0
+    day = today or dt.date.today()
+    now, low = hist.now_cents(cut), hist.low_2y_cents
+    if not now or not low:
+        return 0.0
+    usual = hist.usual_cents(day)
+    last = hist.last_at(now, day)
+    year = sum(1 for start, _ in hist.runs if (day - dt.date.fromisoformat(start)).days <= 365)
+    at = 1.0 if now <= low + hist.tolerance(now) else 0.0
+    under = -math.log(max(0.2, min(3.0, now / (usual or low))))
+    unseen = math.log1p(max(0, min(730, last if last >= 0 else 730))) / math.log1p(730)
+    x = {"under_usual": under, "over_low": math.log(max(1.0, min(3.0, now / low))), "unseen": unseen, "at_low": at,
+         "at_unseen": at * unseen, "at_under": at * under, "depth": cut / 100,
+         "often": math.log1p(min(12, year)) / math.log(13),
+         "times": math.log1p(min(12, hist.times_at(now))) / math.log(13),
+         "gap": math.log(max(7, min(365, hist.gap_at(now) or 365)) / 7) / math.log(365 / 7)}
+    return max(-1.0, min(1.0, HEAT[""] + sum(HEAT[k] * v for k, v in x.items())))
+
+
 def _depth(cut: int, hist: History | None) -> float:
     """Discount depth, independent of taste and review quality (0..1)."""
     base = (max(0, min(100, cut)) / 100) ** 0.9
@@ -322,8 +357,8 @@ def _by_percent(cut: int, hist: History, bundle, price_cents: int, currency: str
     if hist.is_atl(cut):
         if hist.tier == "frequent":       # a record price that comes back every few weeks is no reason to hurry
             return Verdict("great", "returns", hist.gap_days or round(730 / max(1, hist.sales_2y)))
-        if hist.tier == "unknown":        # record price, but no log to say how often it happens
-            return Verdict("ok", "atl_unknown", hist.best_cut)
+        if hist.tier == "unknown":        # its lowest price, and no log yet to say how often it comes: with a
+            return Verdict("great", "atl_unknown", hist.best_cut)    # log 9 in 10 such prices are GREAT, the rest HOT
         return Verdict("hot", "atl", hist.best_cut)
     if hist.is_2y_low(cut) and hist.tier != "frequent":
         return Verdict("hot", "low_2y", max(cut, hist.low_2y_cut))   # in cents the log's cut may be 0
@@ -382,7 +417,9 @@ def _by_price(cut: int, hist: History, bundle, price_cents: int, currency: str,
         return Verdict("hot", "atl", hist.best_cut) if hist.is_atl(cut) else Verdict("hot", "low_2y", cut)
     if last >= RARE_DAYS:
         return Verdict("hot", "rare_low", last)
-    return Verdict("great", "returns", hist.gap_at(now) or round(730 / max(1, hist.times_at(now))))
+    if not hist.gap_at(now):                          # here once before, and lately: no rhythm to speak of yet
+        return Verdict("great", "recent", last)
+    return Verdict("great", "returns", hist.gap_at(now))
 
 
 RARE_DAYS = 120     # a 2-year-low price not seen for this long counts as rare (see _by_price)
@@ -445,7 +482,9 @@ class Rec:
     down: float = 0.0           # closeness to the nearest game you hid as not yours (0..1)
     score: float = 0.0
     deal_score: float = 0.0     # objective deal intelligence score (0..100, taste-agnostic)
-    pick: float = 0.0           # how much the game deserves your attention (0..100): the order inside a verdict
+    pick: float = 0.0           # how much the game deserves your attention (0..100), whatever its price
+    heat: float = 0.0           # what skipping this price costs (see heat)
+    order: float = 0.0          # the place inside a verdict: pick, raised for the hotter prices
     personal: bool = True       # the taste profile has something to go on (an empty library: reviews decide)
     note: str = ""
     similarity: float = 0.0     # to the closest game you already love (0..1)
@@ -498,6 +537,11 @@ class Rec:
             obj *= 0.6
         self.deal_score = round(100 * max(0, min(1.0, obj)), 1)
         self.pick = round(100 * want(self.item, self.affinity if self.personal else None, self.is_wish), 1)
+        self.heat = round(heat(self.item.cut, self.hist), 3)
+        if self.verdict.reason == "atl_unknown":
+            self.heat = UNKNOWN_HEAT
+        last_chance = self.verdict.kind == "hot" and 0 < self.item.ends_at - time.time() < LAST_HOURS * 3600
+        self.order = round(self.pick * math.exp(HEAT_POWER * self.heat) * (1.15 if last_chance else 1.0), 1)
 
         if self.mode == "discover":
             d = deal_value(self.item.cut, self.hist, self.item)

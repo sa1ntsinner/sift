@@ -365,7 +365,7 @@ def _from_cached(cached: dict) -> History:
 
 FEED_PAGES = 20             # × 200 Steam discounts, the most popular games first (about one in six of all of them)
 FEED_TTL = 2 * HOUR         # prices come from Steam itself: the feed says what is on sale and since when
-_feed_cache = Cache("itad_feed_v1", volatile=True)
+_feed_cache = Cache("itad_feed_v2", volatile=True)
 _app_cache = Cache("itad_apps_v2")      # ITAD game id -> its Steam appids ([] = no Steam app)
 
 
@@ -380,6 +380,7 @@ class Deal:
     regular: int
     store_low: int          # Steam's lowest price ever
     started: float          # when the current price began (unix time)
+    record: bool = False    # ITAD marks it a new historical low: this price has never been seen before
 
 
 def _apps_of(gids: list[str]) -> dict[str, list[int]]:
@@ -433,7 +434,7 @@ def feed() -> dict[int, Deal]:
                         continue
                     rows.append([g["id"], len(rows) + 1, int(d["cut"]), int(d["price"]["amountInt"]),
                                  int(d["regular"]["amountInt"]), int((d.get("storeLow") or {}).get("amountInt") or 0),
-                                 _timestamp(d["timestamp"]).timestamp()])
+                                 _timestamp(d["timestamp"]).timestamp(), d.get("flag") == "N"])
                 except (KeyError, TypeError, ValueError, AttributeError):
                     continue
         if pages and pages[0]:              # a list without its head is not worth keeping
@@ -441,10 +442,10 @@ def feed() -> dict[int, Deal]:
             cached = rows
     apps = _apps_of([row[0] for row in cached or []])
     out: dict[int, Deal] = {}
-    for gid, rank, cut, price, regular, low, started in cached or []:
+    for gid, rank, cut, price, regular, low, started, record in cached or []:
         for appid in apps.get(gid, []):
             if appid not in out:
-                out[appid] = Deal(appid, gid, rank, cut, price, regular, low, started)
+                out[appid] = Deal(appid, gid, rank, cut, price, regular, low, started, bool(record))
     return out
 
 
@@ -460,6 +461,35 @@ def _log_complete(fetched: float, started: float) -> bool:
     if started:
         return fetched >= started - 2 * DAY
     return time.time() - fetched <= QUIET_REFRESH
+
+
+COOLDOWN = 28 * DAY     # Steam's pause between two discounts of one game
+
+
+def _carried(log: list[dict], deal: "Deal | None") -> list[dict] | None:
+    """A log fetched before the current sale began, completed with that sale from the deals list: no call needed.
+
+    Nothing else can be missing. Logs are dropped after LOG_DAYS (45), and a sale the log has not seen would need
+    Steam's cooldown before it and after it: 56 days and more between the fetch and the current sale."""
+    if not log or not deal or not deal.started or not deal.cut:
+        return None
+    last = max(log, key=lambda r: r.get("timestamp", ""))
+    try:
+        seen = _timestamp(last["timestamp"]).timestamp()
+        on_sale = int((last.get("deal") or {}).get("cut") or 0) > 0
+    except (KeyError, TypeError, ValueError):
+        return None
+    if seen >= deal.started - DAY:          # the log already has this sale
+        return None
+
+    def row(at: float, cut: int, price: int) -> dict:
+        stamp = dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"timestamp": stamp, "shop": {"id": STEAM_SHOP},
+                "deal": {"cut": cut, "price": {"amountInt": price}, "regular": {"amountInt": deal.regular}}}
+    more = []
+    if on_sale and deal.started - seen >= COOLDOWN:      # the sale in the log ended in between: when is not known,
+        more.append(row(min(seen + 14 * DAY, deal.started - COOLDOWN), 0, deal.regular))    # two weeks is typical
+    return log + more + [row(deal.started, deal.cut, deal.price)]
 
 
 def _game_log(appid: int, gid: str, started: float = 0) -> list[dict]:
@@ -548,12 +578,13 @@ def history(appids: list[int], deep: list[int] | None = None, cuts: dict[int, in
         place = {a: n for n, a in enumerate(appids)}
 
         def priority(a):
-            # at the Steam low first (that is where HOT and GREAT are), then close to it; inside each group the
-            # caller's order: the games the user is most likely to want
+            # a price never seen before first (most HOT prices are there), then the Steam low (HOT or GREAT),
+            # then close to it; inside each group the caller's order: the games the user is most likely to want
             h = result[a]
             now = h.now_cents(cuts[a])
             near = now / h.low_cents if now and h.low_cents else 9.0
-            return (0 if near <= 1.03 else 1 if near <= 1.15 else 2, place[a])
+            record = a in deals and deals[a].record and deals[a].cut == cuts[a]
+            return (0 if record else 1 if near <= 1.03 else 2 if near <= 1.15 else 3, place[a])
         kept = set(have)
         new = sorted((a for a in extra if a not in kept), key=priority)[:NEW_LOGS]
         order += sorted(new + have, key=priority)
@@ -578,9 +609,11 @@ def history(appids: list[int], deep: list[int] | None = None, cuts: dict[int, in
         on_sale = bool(cuts and cuts.get(a, 0) > 0)
         started = deal.started if deal and on_sale and cuts.get(a) == deal.cut else 0
         spare = budget_left() > RESERVE
-        log = _game_log(a, ids[a], started) if a in ids and spare else (_log_cache.get(a, LOG_DAYS * DAY) or {}).get(
-            "log", [])
-        complete = bool(log) and (stale_ok() or _log_complete((_log_cache.get(a) or {}).get("fetched", 0), started))
+        stored = (_log_cache.get(a, LOG_DAYS * DAY) or {}).get("log", [])
+        carried = _carried(stored, deal if started else None)
+        log = carried or (_game_log(a, ids[a], started) if a in ids and spare else stored)
+        complete = bool(log) and (bool(carried) or stale_ok() or
+                                  _log_complete((_log_cache.get(a) or {}).get("fetched", 0), started))
         if not complete and a in ids and not stale_ok():
             unfinished.add(a)
         else:

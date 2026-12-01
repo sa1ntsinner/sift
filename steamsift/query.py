@@ -159,7 +159,7 @@ class Query:
             from .recommender import deal_value, verdict, wilson_lower
             v = getattr(r, "verdict", None)
             kind = v.kind if v is not None and hasattr(v, "kind") else verdict(r.item.cut, getattr(r, "hist", None)).kind
-            pick = getattr(r, "pick", None)
+            pick = getattr(r, "order", None) or getattr(r, "pick", None)
             if pick is None:
                 pick = getattr(r, "deal_score", None)
                 if pick is None:

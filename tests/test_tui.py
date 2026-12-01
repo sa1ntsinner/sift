@@ -119,7 +119,7 @@ def test_verdict_column_and_details_explain_the_price(data):
             for i in range(t.row_count):
                 word = t.get_row_at(i)[0].plain.strip("▎ ") or word
                 by_name[t.get_row_at(i)[NAME].plain] = word
-            assert by_name["Rally Kings"] == "OK"                       # its record, but no log to say it is rare
+            assert by_name["Rally Kings"] == "GREAT"                    # its record, but no log to say it is rare
             assert by_name["Night Drive"] == "NOPE"                     # −50% when it has been −75%: half the price
     run(go())
     rec = next(r for r in data.digest.picks if r.item.name == "Night Drive")
