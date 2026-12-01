@@ -95,7 +95,7 @@ copy them:
 | | where | |
 |---|---|---|
 | Steam Web API key | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) | domain: `localhost` · confirm in the Steam mobile app |
-| IsThereAnyDeal API key | [isthereanydeal.com/apps/my](https://isthereanydeal.com/apps/my/) | Register app → copy the API key · optional, but it powers the verdicts |
+| IsThereAnyDeal API key | [isthereanydeal.com/apps/my](https://isthereanydeal.com/apps/my/) | Register app → copy the API key, then add and confirm an e-mail in Settings (ten times the calls) · optional, but it powers the verdicts |
 
 Steam only issues API keys to accounts that have spent at least $5 and use Steam Guard Mobile.
 

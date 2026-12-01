@@ -989,6 +989,8 @@ EN.update({
                      "  [b]1[/]  open [u]{url}[/] and sign in (through Steam is quickest)\n"
                      "  [b]2[/]  press Register app, name it [b]sift[/], save\n"
                      "  [b]3[/]  copy the API Key: 40 letters and digits\n"
+                     "  [b]4[/]  in Settings, Email & Sign-in, add your e-mail and confirm it: the key is yours alone, and\n"
+                     "     a confirmed account gets ten times as many calls (signing in through Steam gives it no e-mail)\n"
                      "[dim]Optional: leave the box empty to skip, add it later with  sift config set itad-key …[/]",
     "wz_clip_watch": "Copy the key and sift picks it up from the clipboard, or paste it below.",
     "wz_clip_got": "Key taken from the clipboard",
@@ -1027,6 +1029,8 @@ RU.update({
                      "  [b]1[/]  открой [u]{url}[/] и войди (быстрее через Steam)\n"
                      "  [b]2[/]  нажми Register app, назови [b]sift[/], сохрани\n"
                      "  [b]3[/]  скопируй API Key: 40 букв и цифр\n"
+                     "  [b]4[/]  в Settings, Email & Sign-in впиши почту и подтверди её: ключ только твой, а аккаунту с\n"
+                     "     подтверждённой почтой дают в десять раз больше запросов (вход через Steam почты не даёт)\n"
                      "[dim]Можно пропустить, оставив поле пустым, и добавить позже: sift config set itad-key …[/]",
     "wz_clip_watch": "Скопируй ключ, и sift сам возьмёт его из буфера обмена, или вставь ниже.",
     "wz_clip_got": "Ключ взят из буфера обмена",
