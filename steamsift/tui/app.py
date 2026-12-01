@@ -209,7 +209,7 @@ PANEL_CSS = """
 {name} { align: right top; background: $background 55%; }
 {name} #panel { width: 52; max-width: 100%; height: 100%; padding: 1 2; background: $surface; }
 {name} .head { height: 1; margin-bottom: 1; }
-{name} OptionList { height: 1fr; border: none; padding: 0; background: $surface; scrollbar-size-vertical: 1; }
+{name} OptionList { height: 1fr; border: none; padding: 0; background: $surface; scrollbar-size-vertical: 1; scrollbar-background: $surface; scrollbar-color: $panel; scrollbar-color-hover: $foreground 30%; scrollbar-color-active: $foreground 40%; }
 {name} OptionList:focus { border: none; }
 {name} OptionList > .option-list--option-highlighted { background: $panel; text-style: none; }
 {name} OptionList:focus > .option-list--option-highlighted { background: $panel; text-style: none; }
@@ -255,8 +255,9 @@ def _row(key: str, label: str, value: Text | str = "", on: bool | None = None) -
     return line
 
 
-def _heading(label: str) -> Option:
-    return Option(Text(label, style=f"bold {MUTED}"), disabled=True)
+def _heading(label: str, first: bool = False) -> Option:
+    """A section title, with an empty line above every one but the first."""
+    return Option(Text(label if first else "\n" + label, style=f"bold {MUTED}"), disabled=True)
 
 
 def panel_title(key: str) -> Text:
@@ -309,7 +310,7 @@ class FilterPanel(ModalScreen[None]):
         keep = ol.highlighted
         ol.clear_options()
         self._keys = {}
-        opts: list[Option] = [_heading(t("tu_f_show"))]
+        opts: list[Option] = [_heading(t("tu_f_show"), first=True)]
         for key, attr, label in SWITCHES:
             on = q.shows_family() if attr == "family" else bool(getattr(q, attr))
             opts.append(Option(_row(key, t(label), on=on), id=f"sw:{attr}"))
@@ -566,7 +567,7 @@ class HelpScreen(ModalScreen[None]):
     """Every key on one page (`?`)."""
     CSS = PANEL_CSS.replace("{name}", "HelpScreen") + """
     HelpScreen #panel { width: 66; }
-    HelpScreen VerticalScroll { height: 1fr; }
+    HelpScreen VerticalScroll { height: 1fr; scrollbar-size-vertical: 1; scrollbar-background: $surface; scrollbar-color: $panel; scrollbar-color-hover: $foreground 30%; scrollbar-color-active: $foreground 40%; }
     """
     BINDINGS = [
         Binding("escape,question_mark,q,enter", "close", show=False),
@@ -1217,7 +1218,7 @@ class SiftApp(App):
             if count is not None and self.data is not None and (tab != "dlc" or self.dlc_loaded):
                 line.append(f" {count}", style=DIM if tab != self.tab else MUTED)
             line.stylize(Style(meta={"@click": f"app.go_tab('{tab}')"}), start, len(line))
-            line.append(" " if self.screen.has_class("narrow") else "   ")
+            line.append("  " if self.screen.has_class("narrow") else "   ")
         right = Text()
         if getattr(self, "update_to", ""):
             right.append(t("tu_update", v=self.update_to) + "  ", style=f"bold {ACCENT}")
@@ -1280,7 +1281,7 @@ class SiftApp(App):
             action = {"enter": "open", "/": "search", "f": "filters", "s": "sort(1)", "r": "refresh",
                       "x": "hide('taste')", "l": "like", "?": "help", "q": "quit", "d": "details", "t": "target"}[key]
             line.stylize(Style(meta={"@click": f"app.{action}"}), start, len(line))
-            line.append(" " if self.screen.has_class("narrow") else "   ")
+            line.append("  " if self.screen.has_class("narrow") else "   ")
         sale = self._sale_note()
         if sale:
             gap = max(2, self.size.width - 4 - len(line.plain) - len(sale))

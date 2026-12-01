@@ -99,8 +99,10 @@ Steam only issues API keys to accounts that have spent at least $5 and use Steam
 ## Using it
 
 The app has two tabs: Deals and Wishlist. Deals covers the sale as a whole, the few thousand most popular discounted
-games and not only Steam's front pages. The list is ordered by verdict, and inside a verdict by how much you are
-likely to want the game: the tags you play, its reviews, how many people play it. Each row shows which of your tags
+games and not only Steam's front pages. The list is ordered by verdict, and inside a verdict by two things: how much you are
+likely to want the game (the tags you play, its reviews, how many people play it) and how hard the price is to get
+again. A price far under the game's usual sale and not seen for a long time stands above one that comes back every
+few weeks. Each row shows which of your tags
 the game has; the price's reason and the two-year sale history are next to it.
 Deals opens on the games worth buying (HOT and GREAT); press `a` to see every discount.
 The wishlist shows every game on it: the discounted ones with their verdict, then the rest with when to expect a sale.
@@ -115,7 +117,7 @@ Everything also works from the keyboard:
 | `enter` | open in Steam | `f` | filters, saved filters, hidden games |
 | `1 2` `← →` | tabs | `s` | sort |
 | `x` | hide: not for me | `u` | undo |
-| `l` | more like this | | |
+| `l` | more like this | `J K` | next / previous verdict |
 | `i` | price history on IsThereAnyDeal | `?` | every key |
 | `r` | refresh the current view | `d` | show details in narrow windows |
 | `a` | worth it only / every discount | `t` | price alert for this game |
@@ -165,7 +167,7 @@ IsThereAnyDeal key shares its five-minute limit with the app on your PC.
 - **Your store.** Prices in the currency Steam charges you, in whichever Steam region your account is in.
 - **Your Steam Family.** Shared games stay out of the list, or show with a blue mark if you want them.
 - **Your library.** Owned and hidden games never show up; DLC is listed for the games you own.
-- **Your taste, second.** The price decides the verdict; your play history orders the games inside it.
+- **Your taste, second.** The price decides the verdict; your play history and the rarity of the price order the games inside it.
 - **Your answers.** Press `l` on a game you want more of and `x` on one that is not yours: games close to it
   move up or down at once. Your wishlist and the store pages you open count too.
 
