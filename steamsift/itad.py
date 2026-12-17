@@ -11,6 +11,7 @@ from statistics import median
 from . import config
 from .db import DAY, HOUR, Cache, db, price_history, stale_ok
 from .net import on_hold, request_json
+from .steam import sale_ttl
 
 BASE = "https://api.isthereanydeal.com"
 STEAM_SHOP = 61
@@ -250,12 +251,12 @@ QUIET_DAYS = 365
 def trusted(h: History | None, cut: int, today: dt.date | None = None) -> History | None:
     """The log, or nothing when ITAD has lost track of the game.
 
-    Steam has the game on sale, but the log's last change is a return to full price a year ago:
+    Steam has the game on sale, but the log's last change is over a year old, even if it ended on a discount:
     ITAD stopped following this product (seen on Resident Evil 6: its log, low and base price were all stale).
     Its "no sales in two years" would read as rare, its old base price as "was cheaper". No verdict is honest.
     ponytail: a year of silence is the signal. A shorter gap would also catch a sale that started after
     the last log fetch (logs refresh every 3 days). Pass the sale start here if a tighter rule is needed."""
-    if not h or cut <= 0 or not h.last_day or h.last_cut > 0:
+    if not h or cut <= 0 or not h.last_day:
         return h
     if ((today or dt.date.today()) - dt.date.fromisoformat(h.last_day)).days <= QUIET_DAYS:
         return h
@@ -416,7 +417,7 @@ def feed() -> dict[int, Deal]:
     Twenty calls, kept two hours. An empty answer (no key, rate limit) only narrows the pool."""
     if not available():
         return {}
-    cached = _feed_cache.get("US", FEED_TTL)
+    cached = _feed_cache.get("US", sale_ttl(FEED_TTL))
     if cached is None and not stale_ok():
         def page(n: int):
             data = _request(f"{BASE}/deals/v2", params={
@@ -478,6 +479,8 @@ def _carried(log: list[dict], deal: "Deal | None") -> list[dict] | None:
         seen = _timestamp(last["timestamp"]).timestamp()
         on_sale = int((last.get("deal") or {}).get("cut") or 0) > 0
     except (KeyError, TypeError, ValueError):
+        return None
+    if deal.started - seen > QUIET_DAYS * DAY:
         return None
     if seen >= deal.started - DAY:          # the log already has this sale
         return None
@@ -584,19 +587,20 @@ def history(appids: list[int], deep: list[int] | None = None, cuts: dict[int, in
         return {}
     appids = list(dict.fromkeys(appids))
     deals = deals or {}
-    order = [a for a in (appids if deep is None else deep) if a in set(appids)]
+    pool_ids = set(appids)
+    order = [a for a in (appids if deep is None else deep) if a in pool_ids]
     shortlist = set(order)
     result = {a: History() for a in appids}
     todo = []
     for a in appids:
         cached = _prices_cache.get(a, 12 * HOUR)
         deal = deals.get(a)
-        if isinstance(cached, dict):
-            result[a] = History(best_cut=cached["best"], low_cents=cached["low"], regular_cents=cached["regular"])
-        elif deal and cuts and cuts.get(a) == deal.cut:     # the same discount: the same product
+        if deal and cuts and cuts.get(a) == deal.cut:     # the same discount: the same product
             best = max(_cut(deal.store_low, deal.regular) or 0, deal.cut) if deal.store_low else deal.cut
             result[a] = History(best_cut=best, low_cents=deal.store_low, regular_cents=deal.regular)
             _prices_cache.set(a, {"best": best, "low": deal.store_low, "regular": deal.regular})
+        elif isinstance(cached, dict):
+            result[a] = History(best_cut=cached["best"], low_cents=cached["low"], regular_cents=cached["regular"])
         else:
             todo.append(a)
     ids = _resolve_ids(appids)

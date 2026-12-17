@@ -332,9 +332,8 @@ def verdict(cut: int, hist: History | None, bundle=None,
     """Five levels, first match wins (prices compared in what you pay, not only in percent):
 
     nope  the base price went up in the last 60 days (fake discount), or it has been 30%+ cheaper
-    hot   record price that rarely comes back · lowest in 2 years for a rarely discounted game ·
-          a rare sale at its usual depth · a cheaper active third-party bundle
-    great record price, but it comes back every few weeks
+    hot   a new record or an exceptionally rare sale near the low
+    great unusual value, including infrequent returns and cheaper bundles
     ok    record price with too little history to judge · an ordinary discount for this game
     meh   it has been 12–30% cheaper
     A big Steam sale a few weeks away is no reason to wait for a game on sale now: in a backtest (2026-11) the
@@ -345,7 +344,7 @@ def verdict(cut: int, hist: History | None, bundle=None,
         return Verdict()
     if hist.fake_discount(cut):
         return Verdict("nope", "fake", hist.raised_days)
-    if hist.by_price():
+    if hist.by_price() or (hist.runs and hist.regular_cents and hist.low_2y_cents):
         v = _by_price(cut, hist, bundle, price_cents, currency, today)
     else:
         v = _by_percent(cut, hist, bundle, price_cents, currency, today)
@@ -360,16 +359,12 @@ def _by_percent(cut: int, hist: History, bundle, price_cents: int, currency: str
     """Without a year of US prices: the older rules on discount percentages."""
     if hist.is_atl(cut):
         if hist.tier == "frequent":       # a record price that comes back every few weeks is no reason to hurry
-            return Verdict("great", "returns", hist.gap_days or round(730 / max(1, hist.sales_2y)))
-        if hist.tier == "unknown":        # its lowest price, and no log yet to say how often it comes: with a
-            return Verdict("great", "atl_unknown", hist.best_cut)    # log 9 in 10 such prices are GREAT, the rest HOT
-        return Verdict("hot", "atl", hist.best_cut)
-    if hist.is_2y_low(cut) and hist.tier != "frequent":
-        return Verdict("hot", "low_2y", max(cut, hist.low_2y_cut))   # in cents the log's cut may be 0
-    if hist.tier == "rare" and cut >= hist.typical_cut:
-        return Verdict("hot", "rare_first" if not hist.sales_2y else "rare", hist.sales_2y)
+            return Verdict("ok", "returns", hist.gap_days or round(730 / max(1, hist.sales_2y)))
+        return Verdict("ok", "atl_unknown", hist.best_cut)
+    if hist.is_2y_low(cut):
+        return Verdict("ok", "low_2y", max(cut, hist.low_2y_cut))
     if _cheaper_bundle(bundle, price_cents, currency, today):
-        return Verdict("hot", "bundle", bundle.price_cents)
+        return Verdict("great", "bundle", bundle.price_cents)
     cheaper = hist.cheaper_pct(cut)
     if hist.low_cents and hist.regular_cents and hist.now_cents(cut) - hist.low_cents < 100:
         cheaper = 0                       # less than a dollar (US) apart: not worth waiting for
@@ -382,21 +377,13 @@ def _by_percent(cut: int, hist: History, bundle, price_cents: int, currency: str
 
 def _by_price(cut: int, hist: History, bundle, price_cents: int, currency: str,
               today: dt.date | None) -> Verdict:
-    """With two years of US prices. Rules chosen by a backtest on 3,400 real sale starts (see usual_cents):
-    what a game usually costs on sale says more about waiting than its one lowest price.
-
-    at the 2-year low   hot when the price is new or has not come for RARE_DAYS (it came back within 60 days in
-                        56-61% of cases, against 82-90% for a price seen in the last four months) ·
-                        great when it comes back: a good price, no hurry
-    above it            meh / nope when the usual sale price is 12% / 30% lower (waiting paid off within 90 days in
-                        53-67% of cases) · great when today beats the usual sale price by 10%+ · otherwise ok
-    With fewer than two sales in the last year there is no usual price: the 2-year low is the yardstick."""
+    """Compare finished sales separately from the active discount."""
     day = today or dt.date.today()
     now = hist.now_cents(cut)
     low = hist.low_2y_cents
     if now > low + hist.tolerance(now):
         if _cheaper_bundle(bundle, price_cents, currency, today):
-            return Verdict("hot", "bundle", bundle.price_cents)
+            return Verdict("great", "bundle", bundle.price_cents)
         usual = hist.usual_cents(day)
         target, reason = (usual, "usual_cheaper") if usual else (low, "cheaper_before")
         cheaper = round(100 * (1 - target / now)) if target < now else 0
@@ -411,22 +398,24 @@ def _by_price(cut: int, hist: History, bundle, price_cents: int, currency: str,
     last = hist.last_at(now, day)
     if last < 0:
         if not hist.runs and not hist.sales_2y:
-            return Verdict("hot", "rare_first", 0)
+            return Verdict("hot", "rare_first", 0) if hist.is_atl(cut) else Verdict("ok", "low_2y", cut)
         # A new low only a step under the usual sale price is a price ladder: it was beaten within 180 days in
         # 45% of cases (16% for a low at half the usual price or less). A good price, but no hurry.
         usual = hist.usual_cents(day)
         previous = min((p for _, p in hist.runs), default=0)
         if (usual and now > usual * STEP) or (not usual and previous and now > previous * 0.85):
             return Verdict("great", "step", round(100 * (1 - now / (usual or previous))))
-        return Verdict("hot", "atl", hist.best_cut) if hist.is_atl(cut) else Verdict("hot", "low_2y", cut)
+        return Verdict("hot", "atl", hist.best_cut) if hist.is_atl(cut) else Verdict("great", "low_2y", cut)
     if last >= RARE_DAYS:
-        return Verdict("hot", "rare_low", last)
+        annual = sum(start >= (day - dt.timedelta(days=365)).isoformat() for start, _ in hist.runs)
+        rare = hist.covered_days >= 365 and annual <= 1 and hist.is_atl(cut)
+        return Verdict("hot" if rare else "great", "rare_low", last)
     if not hist.gap_at(now):                          # here once before, and lately: no rhythm to speak of yet
-        return Verdict("great", "recent", last)
-    return Verdict("great", "returns", hist.gap_at(now))
+        return Verdict("ok", "recent", last)
+    return Verdict("ok", "returns", hist.gap_at(now))
 
 
-RARE_DAYS = 120     # a 2-year-low price not seen for this long counts as rare (see _by_price)
+RARE_DAYS = 180     # a 2-year-low price not seen for this long counts as rare (see _by_price)
 HOT_MIN_CUT = 40    # HOT needs at least this discount (see verdict)
 
 # HOT is for games people rate: a rare price on a game few have played, or one players are lukewarm about, is
@@ -436,18 +425,24 @@ GEM_PCT, GEM_REVIEWS = 95, 300        # or "Overwhelmingly Positive" with a smal
 MIXED_PCT = 70                        # under this Steam calls the reviews Mixed
 
 
-def by_players(v: Verdict, item: Item, wish: bool = False) -> Verdict:
-    """The price verdict, held back for games players do not rate (reviews unknown: unchanged)."""
+def by_players(v: Verdict, item: Item, wish: bool = False, taste: int = 100) -> Verdict:
+    """The price verdict, adjusted for audience and personal fit."""
     pct, n = item.review_pct, item.review_count
-    if wish or v.kind not in ("hot", "great") or pct is None or n < 10:
+    if wish or v.kind not in ("hot", "great"):
         return v
+    if pct is None or n < 10:
+        return Verdict("great", v.reason, v.value) if v.kind == "hot" else v
     if pct < MIXED_PCT:
         return Verdict("ok", "mixed", pct)
     if v.kind == "hot" and pct < GOOD_PCT:
         return Verdict("great", "liked_less", pct)
     if v.kind == "hot" and not (n >= GOOD_REVIEWS or (pct >= GEM_PCT and n >= GEM_REVIEWS)):
         return Verdict("great", "niche", n)
+    if v.kind == "hot" and taste < 80:
+        return Verdict("great", v.reason, v.value)
     return v
+
+
 STEP = 0.7          # a new low above this share of the usual sale price is a step down, not a rare price
 
 
@@ -531,7 +526,9 @@ class Rec:
         d = _depth(self.item.cut, self.hist)
         rarity = self.hist.rarity(self.item.cut) if self.hist else 0.4
         self.verdict = by_players(verdict(self.item.cut, self.hist, self.extras.get("bundle3p"), self.item.final_cents,
-                                          currency), self.item, self.is_wish)
+                                          currency), self.item, self.is_wish, self.taste_pct if self.personal else 0)
+        if self.extras.get("regional_repeat") and self.verdict.kind in ("hot", "great"):
+            self.verdict = Verdict("ok", "regional_repeat")
         bundle = self.extras.get("bundle3p")
         bundle_value = float(bool(self.item.bundle_discount > 0 or self.item.complete_the_set
                                   or self.item.included_games > 1 or

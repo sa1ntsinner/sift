@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import concurrent.futures as cf
+import datetime as dt
 import json
 import re
 from dataclasses import dataclass, field
 
-from . import config, localsteam
+from . import calendar, config, localsteam
 from .db import DAY, HOUR, Cache, db
 from .i18n import t
 from .net import request_json
@@ -434,6 +435,17 @@ def _run_batches(appids: list[int], country: str) -> list[tuple[int, dict | None
     return results
 
 
+def sale_ttl(ttl: int, now: dt.datetime | None = None) -> float:
+    """Refresh across Steam's 17:00/18:00 UTC rollover and while launch prices propagate."""
+    now = now or dt.datetime.now(dt.UTC)
+    if 17 <= now.hour < 20:
+        # Never wait for the calendar on the search path.
+        events = calendar._cache.get("events") or []
+        if any(e["kind"] == "sale" and e["start"] == now.date().isoformat() for e in events):
+            return min(ttl, 15 * 60, (now - now.replace(minute=0, second=0, microsecond=0)).total_seconds())
+    return ttl
+
+
 def get_items(appids, with_price: bool = True, country: str | None = None) -> dict[int, Item]:
     """Store items for the user's region, in batches of 100, reusing cached metadata and prices.
 
@@ -444,8 +456,9 @@ def get_items(appids, with_price: bool = True, country: str | None = None) -> di
     appids = list(dict.fromkeys(int(a) for a in appids))
     pkey = lambda a: f"{country}:{a}"  # noqa: E731
 
+    price_ttl = sale_ttl(PRICE_TTL) if with_price else None
     todo = [a for a in appids
-            if _meta_cache.get(a, META_TTL) is None or (with_price and _price_cache.get(pkey(a), PRICE_TTL) is None)]
+            if _meta_cache.get(a, META_TTL) is None or (with_price and _price_cache.get(pkey(a), price_ttl) is None)]
     if todo:
         for aid, meta, price in _run_batches(todo, country):
             if meta or country == META_COUNTRY:
@@ -514,7 +527,7 @@ def search_specials(start: int = 0, count: int = 100, category: str = "998",
     country = _cfg().country or META_COUNTRY
     key = f"{country}:{category}:{start}:{count}:{','.join(map(str, tag_ids or []))}"
     key += f":{sort}" if sort else ""
-    cached = _search_cache.get(key, SEARCH_TTL)
+    cached = _search_cache.get(key, sale_ttl(SEARCH_TTL))
     if cached is not None:
         return cached
     params = {

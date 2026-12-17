@@ -74,14 +74,14 @@ def test_log_that_misses_the_running_sale_is_not_trusted():
     rows = [change(1000, 75, 2999), change(990, 0, 2999), change(970, 83, 2999), change(960, 0, 2999)]
     h = parse_history(rows, TODAY, store_low_cut=83, store_low_cents=509, regular_cents=2999)
     assert (h.last_cut, h.last_day) == (0, (TODAY - dt.timedelta(days=960)).isoformat())
-    assert h.tier == "rare" and verdict(75, h, today=TODAY).kind == "hot"      # the bug
+    assert h.tier == "rare" and verdict(75, h, today=TODAY).kind != "hot"
     assert itad.trusted(h, 75, TODAY) is None and verdict(75, None, today=TODAY) == Verdict()
-    # trusted as long as the log is recent, the game is not on sale, or the log ends inside a sale
+    # trusted as long as the log is recent, the game is not on sale, even if the last entry was a discount
     assert itad.trusted(h, 0, TODAY) is h
     fresh = parse_history([change(900, 0), change(200, 0, 1200)], TODAY)
     assert itad.trusted(fresh, 50, TODAY) is fresh
     running = parse_history([change(900, 0), change(400, 60)], TODAY)
-    assert itad.trusted(running, 60, TODAY) is running
+    assert itad.trusted(running, 60, TODAY) is None
     assert itad.trusted(None, 50, TODAY) is None and itad.trusted(History(80), 50, TODAY) == History(80)
 
 
@@ -89,7 +89,7 @@ def test_low_2y_reason_never_shows_zero_percent():
     # decided in cents: the log's 2-year low cut is 0 (full price all window), today's −75% is the 2-year low
     h = History(83, low_2y_cut=0, low_cents=509, low_2y_cents=2999, regular_cents=2999,
                 covered_days=730, sales_2y=3, gap_days=200)
-    assert verdict(75, h, today=TODAY) == Verdict("hot", "low_2y", 75)
+    assert verdict(75, h, today=TODAY) == Verdict("great", "low_2y", 75)
 
 
 def test_raises_fake_discount_and_ignored_bad_rows():
@@ -124,12 +124,12 @@ def test_history_methods_and_tier_boundaries():
 
 @pytest.mark.parametrize("cut,h,extra,expected", [
     (80, History(80, raised_days=2), {}, Verdict("nope", "fake", 2)),
-    (80, History(80), {}, Verdict("great", "atl_unknown", 80)),               # no log: can't call it rare
-    (80, History(80, sales_2y=3, gap_days=200, covered_days=730), {}, Verdict("hot", "atl", 80)),
-    (80, History(80, sales_2y=19, gap_days=43, covered_days=730), {}, Verdict("great", "returns", 43)),
-    (80, History(80, sales_2y=14, covered_days=730), {}, Verdict("great", "returns", 52)),
-    (70, History(90, low_2y_cut=70), {}, Verdict("hot", "low_2y", 70)),
-    (60, History(90, typical_cut=60, sales_2y=2, covered_days=730), {}, Verdict("hot", "rare", 2)),
+    (80, History(80), {}, Verdict("ok", "atl_unknown", 80)),               # no log: can't call it rare
+    (80, History(80, sales_2y=3, gap_days=200, covered_days=730), {}, Verdict("ok", "atl_unknown", 80)),
+    (80, History(80, sales_2y=19, gap_days=43, covered_days=730), {}, Verdict("ok", "returns", 43)),
+    (80, History(80, sales_2y=14, covered_days=730), {}, Verdict("ok", "returns", 52)),
+    (70, History(90, low_2y_cut=70), {}, Verdict("ok", "low_2y", 70)),
+    (60, History(90, typical_cut=60, sales_2y=2, covered_days=730), {}, Verdict("nope", "cheaper_before", 75)),
     (75, History(90, covered_days=400), {}, Verdict("nope", "cheaper_before", 60)),     # $25 vs $10
     (75, History(80, covered_days=400), {}, Verdict("meh", "cheaper_before", 20)),      # $25 vs $20
     (89, History(90, typical_cut=70, covered_days=400), {}, Verdict("ok", "typical", 70)),
@@ -150,7 +150,7 @@ def test_prices_not_percentages_decide_when_the_base_price_moved():
     assert h.is_atl(67)                                       # $4.95 beats the old $5
     # the base price went down from $20 to $10: −50% now ($5) equals the old −75% record
     down = History(75, low_cents=500, regular_cents=1000, covered_days=730, sales_2y=3, gap_days=200)
-    assert down.is_atl(50) and verdict(50, down, today=TODAY).kind == "hot"
+    assert down.is_atl(50) and verdict(50, down, today=TODAY).kind == "ok"
     # within a dollar of the record: not worth waiting for
     close = History(90, low_cents=199, regular_cents=1999, covered_days=730, sales_2y=8, gap_days=80)
     assert verdict(88, close, today=TODAY) == Verdict("ok", "typical", 90)     # $2.40 vs $1.99
@@ -160,7 +160,7 @@ def test_verdict_precedence_bundle_and_sale_boundaries():
     h = History(60, covered_days=730, sales_2y=15, low_2y_cut=55, typical_cut=55)
     b = Bundle("Active", "Humble", "url", 300, "USD", "2099-01-01T00:00:00+00:00")
     args = {"bundle": b, "price_cents": 500, "currency": "USD", "today": TODAY}
-    assert verdict(50, h, **args) == Verdict("hot", "bundle", 300)
+    assert verdict(50, h, **args) == Verdict("great", "bundle", 300)
     assert verdict(60, h, **args).reason == "returns"          # frequent record price: comes back
     assert verdict(50, replace(h, raised_days=1), **args).reason == "fake"
     no_bundle = dict(args, bundle=None)
@@ -330,7 +330,8 @@ def test_deal_score_verdict_json_buy_filter_and_aliases():
     assert _rec_to_dict(r)["history"]["covered_days"] == 400
     assert Query(buy=True, min_cut=0, max_price=0).apply([r]) == []
     r.item.cut = 80
-    r.hist.raised_days = -1
+    r.is_wish = True
+    r.hist = parse_history(sale_runs((250, 7, 50)), TODAY)
     r.rescore()
     assert parse("--buy").buy
     assert Query(buy=True, min_cut=0, max_price=0).apply([r]) == [r]
@@ -367,7 +368,7 @@ def test_engine_passes_full_ids_and_shortlist_and_attaches_bundle(monkeypatch):
     assert seen == [([30, 31], [30])]
     assert recs[0].extras["bundle3p"] is b
     assert "bundle3p" not in recs[1].extras
-    assert recs[0].verdict == Verdict("hot", "bundle", 100)
+    assert recs[0].verdict == Verdict("great", "bundle", 100)
     assert recs[1].hist.tier == "unknown"
 
 
@@ -410,17 +411,17 @@ def test_frequency_counts_sales_at_this_price_not_any_sale():
     h = parse_history(log, TODAY)
     assert h.tier == "frequent"                                   # the old rule called this a returning record
     assert h.times_at(h.now_cents(80)) == 1
-    assert verdict(80, h, today=TODAY) == Verdict("hot", "rare_low", 400)       # not seen for 400 days
+    assert verdict(80, h, today=TODAY) == Verdict("great", "rare_low", 400)       # not seen for 400 days
     # −50% again: its usual sale price. −80% was 60% cheaper once, but a one-off low is no reason to wait
     assert verdict(50, h, today=TODAY) == Verdict("ok", "usual", 60)
     assert verdict(30, h, today=TODAY) == Verdict("meh", "usual_cheaper", 29)   # $7 vs the usual $5
 
 
-def test_price_that_returns_is_great_with_its_own_rhythm():
+def test_price_that_returns_is_ok_with_its_own_rhythm():
     log = sale_runs(*[(20 + 60 * k, 10, 75) for k in range(8)], (50, 5, 40))
     h = parse_history(log, TODAY)
     assert h.times_at(h.now_cents(75)) == 8
-    assert verdict(75, h, today=TODAY) == Verdict("great", "returns", 60)
+    assert verdict(75, h, today=TODAY) == Verdict("ok", "returns", 60)
 
 
 def test_first_time_this_low_in_two_years_and_old_records_do_not_count():
@@ -428,8 +429,8 @@ def test_first_time_this_low_in_two_years_and_old_records_do_not_count():
     log = sale_runs((300, 10, 75), (100, 10, 50))
     h = parse_history(log, TODAY, store_low_cut=95, store_low_cents=50)
     # its sales this year: $2.50 and $5 → usual $3.75
-    assert verdict(75, h, today=TODAY) == Verdict("hot", "rare_low", 300)       # $2.50, last seen 300 days ago
-    assert verdict(80, h, today=TODAY) == Verdict("hot", "low_2y", 80)          # beats every price in two years
+    assert verdict(75, h, today=TODAY) == Verdict("great", "rare_low", 300)       # $2.50, last seen 300 days ago
+    assert verdict(80, h, today=TODAY) == Verdict("great", "low_2y", 80)          # beats every price in two years
     assert verdict(72, h, today=TODAY) == Verdict("ok", "below_usual", 25)      # $2.80: under the usual $3.75
     assert verdict(65, h, today=TODAY) == Verdict("ok", "usual", 29)            # $3.50: about the usual price
     assert verdict(50, h, today=TODAY) == Verdict("meh", "usual_cheaper", 25)   # $5 vs the usual $3.75
@@ -453,7 +454,7 @@ def test_a_price_that_creeps_down_every_month_is_no_rush():
     # GTFO, 2026-10: every sale a few percent below the last; today's record is 3.6% under last month's
     log = sale_runs((90, 7, 70), (60, 7, 71), (30, 7, 72))
     h = parse_history(log, TODAY)
-    assert verdict(73, h, today=TODAY) == Verdict("great", "returns", 30)
+    assert verdict(73, h, today=TODAY) == Verdict("ok", "returns", 30)
     assert verdict(85, h, today=TODAY).kind == "hot"                    # $1.50 vs $2.80: a different price
 
 
@@ -462,7 +463,7 @@ def test_hot_needs_a_real_cut_and_a_game_players_rate():
     from steamsift.steam import Item
     h = parse_history(sale_runs((300, 10, 50), (100, 10, 50)), TODAY)
     assert verdict(30, History(30, sales_2y=3, gap_days=200, covered_days=730), today=TODAY) \
-        == Verdict("great", "small_cut", 30)                                   # a record at −30%: no rush
+        == Verdict("ok", "atl_unknown", 30)                                   # a record at −30%: no rush
     hot = verdict(80, h, today=TODAY)
     assert hot.kind == "hot"
     game = lambda pct, n: Item(1, "Game", review_pct=pct, review_count=n)
@@ -473,7 +474,8 @@ def test_hot_needs_a_real_cut_and_a_game_players_rate():
     assert by_players(hot, game(60, 9000)) == Verdict("ok", "mixed", 60)        # mixed: OK however cheap
     assert by_players(Verdict("great", "returns", 30), game(55, 900)) == Verdict("ok", "mixed", 55)
     assert by_players(hot, game(60, 9000), wish=True) == hot                    # your wishlist: your call
-    assert by_players(hot, game(None, 0)) == hot                                # reviews unknown: unchanged
+    assert by_players(hot, game(None, 0)).kind == "great"
+    assert by_players(hot, game(95, 5000), taste=50).kind == "great"
 
 
 # ----------------------------------------------------------------------------- the whole sale, the call budget
@@ -517,6 +519,7 @@ def test_feed_gives_steam_lows_without_a_prices_call(api, monkeypatch):
 
     monkeypatch.setattr(itad, "request_json", request)
     deal = itad.Deal(883710, fixture("itad_ids.json")["883710"], 1, 60, 400, 1000, 300, time.time() - 3600)
+    itad._prices_cache.set(883710, {"best": 50, "low": 800, "regular": 1600})
     h = itad.history([883710], deep=[], cuts={883710: 60}, deals={883710: deal})[883710]
     assert (h.low_cents, h.regular_cents, h.best_cut) == (300, 1000, 70)
     assert all("prices/v3" not in url for url in asked) and len(asked) == 1     # only the price log
@@ -561,6 +564,7 @@ def test_a_carried_log_closes_the_sale_it_ended_on():
     assert [r["deal"]["cut"] for r in short] == [0, 50, 75]
     assert itad._carried([ago(400, 0), ago(0, 75)], deal) is None      # the log already has today's price
     assert itad._carried(on_sale, None) is None
+    assert itad._carried([ago(900, 75)], deal) is None
 
 
 def test_call_budget_stops_before_the_rate_limit_and_keeps_old_logs(api, monkeypatch):
@@ -663,3 +667,17 @@ def test_old_logs_are_refreshed_in_quiet_moments(api, monkeypatch):
     assert itad.keep_warm() == 1
     assert len(asked) == 1 and itad._log_cache._data["1"][0] > aged       # one call, and the log is fresh again
     assert itad._log_cache._data["3"][0] == aged
+
+def test_sparse_and_recent_sales():
+    h = parse_history(sale_runs((250, 7, 75)), TODAY)
+    assert verdict(75, h, today=TODAY).kind == "hot"
+    h = parse_history(sale_runs((50, 7, 75)), TODAY)
+    assert verdict(75, h, today=TODAY).kind == "ok"
+
+
+def test_regional_repeat_requires_a_break():
+    from steamsift.engine import regional_repeat
+    rows = [("2026-12-01", 599, 3999, 85), ("2026-12-16", 3999, 3999, 0)]
+    assert regional_repeat(rows, 599, dt.date(2026, 12, 17))
+    assert not regional_repeat(rows[:1], 599, dt.date(2026, 12, 17))
+    assert not regional_repeat(rows, 399, dt.date(2026, 12, 17))

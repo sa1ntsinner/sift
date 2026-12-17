@@ -119,7 +119,7 @@ def test_verdict_column_and_details_explain_the_price(data):
             for i in range(t.row_count):
                 word = t.get_row_at(i)[0].plain.strip("▎ ") or word
                 by_name[t.get_row_at(i)[NAME].plain] = word
-            assert by_name["Rally Kings"] == "GREAT"                    # its record, but no log to say it is rare
+            assert by_name["Rally Kings"] == "OK"                    # its record, but no log to say it is rare
             assert by_name["Night Drive"] == "NOPE"                     # −50% when it has been −75%: half the price
     run(go())
     rec = next(r for r in data.digest.picks if r.item.name == "Night Drive")
@@ -134,7 +134,7 @@ def test_sale_bars_and_facts_from_the_real_log():
     rec = Rec(item(1, "Resident Evil 2", HORROR, cut=80), 0.5, 0.8, 0.0, "", False, hist=h)
     rec.rescore()
     out = render_details(rec, width=50).plain
-    assert "GREAT" in out and "19 sales in 2 years" in out and "usually −75%" in out
+    assert "OK" in out and "19 sales in 2 years" in out and "usually −75%" in out
     assert any(ch in out for ch in "▁▂▃▄▅▆▇█")
 
 
@@ -501,7 +501,7 @@ def test_app_renders_real_cover_widget(data, monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("FORCE_COLOR", "1")
     monkeypatch.setattr(app_mod.Details, "fetch_cover", lambda self, appid, url: self._set_cover(
-        Image.new("RGB", (460, 215), (10, 120, 200))))
+        Image.new("RGB", (460, 215), (10, 120, 200)), appid))
 
     async def go():
         app = SiftApp(StubLoader(data), images="blocks")
@@ -510,10 +510,15 @@ def test_app_renders_real_cover_widget(data, monkeypatch):
             await pilot.pause(0.2)
             cover = app.query_one("#d-picks").query_one("#cover")
             assert isinstance(cover, HalfBlockCover) and cover.image is not None
+            details = app.query_one("#d-picks")
+            original = cover.image
+            details._set_cover(Image.new("RGB", (4, 4)), -1)
+            assert cover.image is original
             line = cover.render_line(0)
             assert line.text.startswith("▀") and cover.size.width > 20
             await pilot.press("j", "down", "down")                  # moving through rows keeps working
             await pilot.pause(0.2)
+            assert details.query_one("#info").styles.opacity == 1
     run(go())
 
 
@@ -523,7 +528,7 @@ def test_sixel_cover_emits_real_pixels(data, monkeypatch):
     from textual_image.widget import SixelImage
     from steamsift.tui import app as app_mod
     monkeypatch.setattr(app_mod.Details, "fetch_cover", lambda self, appid, url: self._set_cover(
-        Image.new("RGB", (460, 215), (200, 40, 40))))
+        Image.new("RGB", (460, 215), (200, 40, 40)), appid))
 
     async def go():
         app = SiftApp(StubLoader(data), images="sixel")
@@ -712,7 +717,8 @@ def test_deals_open_on_the_worth_it_list(monkeypatch):
              61: item(61, "Night Drive", RACING, cut=50, price=1299),
              62: item(62, "Fear House", HORROR, cut=90, price=199)}
     offline_digest(monkeypatch, history={
-        60: History(80, sales_2y=19, gap_days=43, covered_days=730),     # GREAT: record, back every 43 days
+        60: History(80, sales_2y=1, covered_days=730, regular_cents=1000,
+                    low_2y_cents=200, runs=[["2025-11-01", 230]]),  # GREAT: small step
         61: 75,                                                         # NOPE
         62: 95})                                                        # OK
     ctx = make_ctx(lib, meta, {}, cands)
@@ -835,3 +841,24 @@ def test_like_key_marks_the_game_and_can_be_taken_back(data):
             await pilot.pause()
             assert prefs.likes() == set()
     run(go())
+
+
+def test_snapshot_sale_rollover(data):
+    import datetime as dt
+
+    from steamsift.calendar import Event
+    today = dt.date.today()
+    app = SiftApp(StubLoader(data), images=False)
+    app.data = data
+    data.digest.sale_next = Event("Steam Winter Sale", "sale", today, today + dt.timedelta(days=7))
+    data.digest.sale_now = None
+    assert app._sale_note() == "Winter Sale is on now"
+
+
+def test_chart_includes_start_today_and_skips_empty_history():
+    import datetime as dt
+
+    from steamsift.tui.app import sale_bars
+    today = dt.date.today().isoformat()
+    assert "−75%" in sale_bars(History(points=[(today, 75)]), 32, "green").plain
+    assert not sale_bars(History(points=[(today, 0)]), 32, "green").plain

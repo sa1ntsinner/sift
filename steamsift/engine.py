@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from . import calendar, config, discover as disc, itad, prefs, region
 from . import audit
 from .config import Filters
-from .db import stale_ok
+from .db import price_history, stale_ok
 from .recommender import (Profile as TasteProfile, Rec, TagSpace, build_profile, calibrate, deal_value, diversify,
                           make_rec, wilson_lower)
 from .steam import (LANG_AUDIO, LANG_SUBS, LANG_UI, TYPE_DLC, TYPE_GAME, Item, Library, get_items, load_library,
@@ -231,6 +231,20 @@ def _in_budget(item: Item, budget: float | None) -> bool:
     return budget is None or item.price <= budget
 
 
+def regional_repeat(rows, cents: int, today: dt.date) -> bool:
+    """Only a higher intervening price proves a previous local offer ended."""
+    since = (today - dt.timedelta(days=180)).isoformat()
+    ended = False
+    for day, price, _, cut in reversed(rows):
+        if day < since:
+            break
+        if price > cents * 1.12:
+            ended = True
+        elif ended and cut and price > 0:
+            return True
+    return False
+
+
 def enrich(recs: list[Rec], ctx: Context, sale_next: calendar.Event | None = None,
            deep: list[Rec] | None = None) -> None:
     """Batch Steam lows for all recs; full logs and offers for at most 150 deep games."""
@@ -256,6 +270,10 @@ def enrich(recs: list[Rec], ctx: Context, sale_next: calendar.Event | None = Non
     for r in recs:
         a = r.item.appid
         r.hist = itad.trusted(hist.get(a), r.item.cut)
+        r.extras.pop("regional_repeat", None)
+        if r.hist and r.item.cut and regional_repeat(price_history(a, (c.country or "US").upper()),
+                                                     r.item.final_cents, dt.date.today()):
+            r.extras["regional_repeat"] = True
         r.extras.pop("bundle3p", None)
         if a in bundles:
             r.extras["bundle3p"] = bundles[a]

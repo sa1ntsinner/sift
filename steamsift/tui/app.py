@@ -138,10 +138,21 @@ def why_text(row, v: Verdict) -> str:
     return t("tu_best", n=h.best_cut) if h.best_cut else ""
 
 
+def sale_note(event) -> str:
+    """A saved digest can cross a sale boundary before the next refresh."""
+    import datetime as dt
+
+    from ..notify.cards import sale_name
+    today = dt.date.today()
+    if not event or event.end < today:
+        return ""
+    if event.start <= today:
+        return t("tu_sale_now", name=sale_name(event.name))
+    return t("tu_sale_next", name=sale_name(event.name), n=(event.start - today).days)
+
+
 def wait_lines(row) -> list[str]:
     """For a game at full price: what it usually costs on sale and when the next sale may come."""
-    import datetime as dt
-    from ..notify.cards import sale_name
     from ..ui import money
     i, h, out = row.item, row.hist, []
     if h and h.typical_cut:
@@ -152,11 +163,9 @@ def wait_lines(row) -> list[str]:
     if h and h.gap_days and h.since_last_days:
         due = h.gap_days - h.since_last_days
         out.append(t("tu_wait_due", n=due) if due > 0 else t("tu_wait_any_day"))
-    nxt = getattr(row, "extras", {}).get("sale_next")
-    if nxt and getattr(nxt, "start", None):
-        days = (nxt.start - dt.date.today()).days
-        if days >= 0:
-            out.append(t("tu_sale_next", name=sale_name(nxt.name), n=days))
+    sale = sale_note(getattr(row, "extras", {}).get("sale_next"))
+    if sale:
+        out.append(sale)
     return out
 
 
@@ -650,12 +659,14 @@ def sale_bars(hist, width: int, colour: str) -> Text:
     pts = [(dt.date.fromisoformat(d), c) for d, c in hist.points]
     for i, (day, cut) in enumerate(pts):
         end = pts[i + 1][0] if i + 1 < len(pts) else today
-        if cut <= 0:
+        if cut <= 0 or day > today or end <= start:
             continue
-        a = max(0, int((day - start).days / span))
+        a = min(width - 1, max(0, int((day - start).days / span)))
         b = min(width - 1, int(max(0, (end - start).days - 1) / span))
         for c in range(a, b + 1):
             cells[c] = max(cells[c], cut)
+    if not any(cells):
+        return out
     best = max(hist.best_cut, max(cells), 1)
     style = [colour if cut >= best else MUTED for cut in cells]
 
@@ -680,7 +691,7 @@ def sale_bars(hist, width: int, colour: str) -> Text:
         if at < 0 or any(taken[lo:hi]):
             continue
         for k, ch in enumerate(text):
-            labels[at + k], label_style[at + k], taken[at + k] = ch, style[i], True
+            labels[at + k], label_style[at + k], taken[at + k] = ch, colour if cut >= best else MUTED, True
     for ch, st in zip(labels, label_style):
         out.append(ch, style=st)
     out.append("\n")
@@ -737,7 +748,7 @@ def render_details(row, status: str = "", width: int = 44, target: str = "", tag
                         time.strftime("%Y", time.localtime(i.release)) if i.release else "",
                         {3: "Deck ✓", 2: "Deck ~"}.get(i.deck, "")) if x]
     if meta:
-        out.append(" · ".join(meta) + "\n", style=MUTED)
+        out.append(fitted(meta, width) + "\n", style=MUTED)
     out.append("\n")
 
     if not i.available:
@@ -745,7 +756,8 @@ def render_details(row, status: str = "", width: int = 44, target: str = "", tag
     elif i.purchasable:
         out.append(i.final_fmt, style=f"bold {INK}")
         if i.cut:
-            out.append(f"  {i.orig_fmt}", style=f"strike {MUTED}")
+            out.append("  ")
+            out.append(i.orig_fmt, style=f"strike {MUTED}")
             out.append(f"  −{i.cut}%", style=f"bold {INK}")
         if i.ends_at and i.ends_at > time.time():
             ends = engine_days(i.ends_at)
@@ -773,9 +785,9 @@ def render_details(row, status: str = "", width: int = 44, target: str = "", tag
                 out.append(forecast_line(row) + "\n", style=MUTED)
 
     h = row.hist
-    if h and h.covered_days and not h.sales_2y:
+    if h and h.covered_days >= 730 and not h.sales_2y and (i.cut <= 0 or v.reason == "rare_first"):
         out.append("\n" + t("tu_first_sale" if i.cut > 0 else "tu_no_sales") + "\n", style=MUTED)
-    elif h and h.points:
+    elif h and h.points and h.sales_2y:
         out.append("\n")
         bars = max(16, width - 2)
         out.append_text(sale_bars(h, bars, colour))
@@ -840,12 +852,20 @@ class Details(VerticalScroll):
 
     def show(self, row, status: str = "", target: str = "", tags: bool = True) -> None:
         info = self.query_one("#info", Static)
+        if self.images and (row is None or self._appid != row.item.appid):
+            self._set_cover(None, self._appid)
         if row is None:
+            self._appid = 0
             info.update(Text(""))
             return
+        changed = self._appid != row.item.appid
+        if changed:
+            self.scroll_home(animate=False)
+            info.styles.opacity = 0.78
+            info.styles.animate("opacity", 1.0, duration=0.14, easing="out_cubic")
         self._appid = row.item.appid
         info.update(render_details(row, status, max(30, (self.size.width or 49) - 5), target, tags))
-        if self.images:
+        if self.images and changed:
             self.fetch_cover(row.item.appid, row.item.cover)
 
     @work(thread=True, exclusive=True, group="cover")
@@ -869,9 +889,11 @@ class Details(VerticalScroll):
         except Exception:  # noqa: BLE001
             return
         if self._appid == appid:
-            self.app.call_from_thread(self._set_cover, img)
+            self.app.call_from_thread(self._set_cover, img, appid)
 
-    def _set_cover(self, img) -> None:
+    def _set_cover(self, img, appid: int) -> None:
+        if appid != self._appid:
+            return
         try:
             self.query_one("#cover").image = img
         except Exception:  # noqa: BLE001
@@ -1313,23 +1335,17 @@ class SiftApp(App):
             line.append("  " if self.screen.has_class("narrow") else "   ")
         sale = self._sale_note()
         if sale:
-            gap = max(2, self.size.width - 4 - len(line.plain) - len(sale))
-            line.append(" " * gap)
-            line.append(sale, style=MUTED)
+            gap = self.size.width - 4 - line.cell_len - len(sale)
+            if gap >= 2:
+                line.append(" " * gap)
+                line.append(sale, style=ACCENT)
         self.query_one("#keys", Static).update(line)
 
     def _sale_note(self) -> str:
         d = self.data.digest if self.data else None
         if not d:
             return ""
-        from ..notify.cards import sale_name
-        if d.sale_now:
-            return t("tu_sale_now", name=sale_name(d.sale_now.name))
-        if d.sale_next:
-            import datetime as dt
-            days = (d.sale_next.start - dt.date.today()).days
-            return t("tu_sale_next", name=sale_name(d.sale_next.name), n=days)
-        return ""
+        return sale_note(d.sale_now) or sale_note(d.sale_next)
 
     def on_resize(self) -> None:
         self._layout()

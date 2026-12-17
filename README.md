@@ -31,33 +31,25 @@ show up, so you buy the right game at the right moment and skip the rest.
 
 | | |
 |---|---|
-| **HOT** | A rare price on a game players rate: the lowest in two years, new or not seen for four months, well under the usual sale price, at least −40%. The game needs 80%+ positive reviews from 1,000+ players (or 95%+ from 300+). Or a cheaper bundle. Buy now if you want it. |
-| **GREAT** | The lowest price in two years, but it comes back, or the cut is small, or few people have played the game. No hurry. |
-| **OK** | An ordinary sale price. Also any game with mixed reviews (under 70% positive), however cheap. |
+| **HOT** | A substantial new Steam low or a rare return to the record after at least 180 days with at most one previous sale in the past year. At least 40% off. Wishlist games qualify directly on price. Other games need an 80% taste match and 80% positive reviews from 1,000 players or 95% from 300. |
+| **GREAT** | A smaller step down, an infrequent return to a low, a cheaper bundle or an exceptional deal outside your usual tastes. |
+| **OK** | A routine discount, a recent repeat in your region or a low with too little history to judge. |
 | **MEH** | Its sales are usually 12–30% cheaper. Wait for the next one. |
 | **NOPE** | Its sales are usually 30%+ cheaper, or the base price went up just before the sale. Wait. |
 
-How the rules were chosen: a backtest on 8,700 real Steam sale starts (ITAD price logs, 2024–2026), judging each sale
-only with the history before it and checking what came after. After a HOT, the next sale was a third dearer on
-average, and four times out of ten the price was not back within three months. A GREAT price was back within three
-months 93 times out of 100. After MEH or NOPE the next sale was 13–17% cheaper. The
-yardstick for waiting is the game's usual sale price over the last year, not its single lowest price: a one-off low
-from a year ago rarely comes back. A big Steam sale a few weeks away is no reason to wait for a game that is on sale
-now: those games cost more during the seasonal sale than before it.
+Sift compares finished sales in the US Steam price log with the current discount. A similar local price
+followed by a higher price within the last 180 days can rule out a rare deal. Local samples alone cannot
+prove a record. A stale log with a gap of over a year is ignored when the game is on sale.
 
-The review rules do not apply to your wishlist: you put those games there. They exist because a rare price on an
-unknown or disliked game is not a reason to hurry, and a list of HOT deals should be one you would actually buy.
-
-Prices are compared in what you pay, not in percent: $15 at −60% is not a low if the game sold for $5 last spring.
 Wishlist games that are not on sale show **WAIT** with how deep they usually go and when the next sale is likely.
 
 When a price is not worth taking, sift says when to come back. The date comes from the game's own rhythm, Steam's
 28-day pause between two discounts and the Steam-wide sales ahead. In the backtest it was within a week of the real
 start for 62% of sales and within two weeks for 77%.
 
-A game needs a year of price history to be judged by price. IsThereAnyDeal limits how many histories a key may fetch
+IsThereAnyDeal limits how many histories a key may fetch
 in five minutes, so after a long break sift fills them in over a few refreshes, the games you are likeliest to want
-first. Until then a game at its Steam record low shows as GREAT with "history to come", and a thin line in the
+first. Until then a game at its Steam record low shows as OK with "history to come", and a thin line in the
 header fills up as the histories arrive. Confirm the e-mail of your IsThereAnyDeal account: a key of a confirmed
 account gets about ten times as many calls, and `sift doctor` says when yours is the slow kind. Between sales sift
 keeps the histories it has fresh, so the next sale is judged from its first minute.

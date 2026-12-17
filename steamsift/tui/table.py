@@ -151,7 +151,7 @@ class DealList(ScrollView, can_focus=True):
         strip = self._strips.get(key)
         if strip is None:
             base = self.rich_style
-            cells = self.get_row_at(index, top=y == 0)
+            cells = self.get_row_at(index, top=y == 0 or index == self.cursor_row)
             if index == self.cursor_row and self.bold:
                 cells = [c.copy() if k == self.bold else c for c, (k, _, _) in zip(cells, self.columns)]
                 for c, (k, _, _) in zip(cells, self.columns):

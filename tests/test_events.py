@@ -15,7 +15,10 @@ PROFILE = "main"
 
 def RARE(cut):
     """A record price that shows up once or twice in two years: HOT."""
-    return History(cut, covered_days=730, sales_2y=2, gap_days=300)
+    day = (dt.date.today() - dt.timedelta(days=300)).isoformat()
+    price = 10 * (100 - cut)
+    return History(cut, covered_days=730, sales_2y=1, regular_cents=1000,
+                   low_cents=price, low_2y_cents=price, runs=[[day, price]])
 
 
 @pytest.fixture
@@ -30,7 +33,7 @@ def digest(monkeypatch):
     cands = {20: item(20, "Great racer", RACING, cut=90), 21: item(21, "Meh puzzle", PUZZLE, cut=90)}
     offline_digest(monkeypatch, events=[sale("Steam Winter Sale", dt.date.today() - dt.timedelta(days=1))],
                    history={10: RARE(80), 11: 90, 12: RARE(30), 20: RARE(90),
-                            21: History(90, covered_days=730, sales_2y=18, gap_days=40)})   # GREAT: never pings
+                            21: History(90, covered_days=730, sales_2y=18, gap_days=40)})   # OK: never pings
     prefs.set_target(13, "Target hit", 500)
     ctx = make_ctx(lib, meta, wish, cands)
     d = engine.build_digest(ctx, limit=20, min_discount=0)
@@ -55,7 +58,7 @@ def test_detect_every_kind(digest):
     assert ("pick_strong", 20) in found
     assert ("sale_start", 0) in found
     assert not any(a == 11 for _, a in found), "−40% when −90% was seen is not news"
-    assert not any(a == 21 for _, a in found), "a GREAT price comes back every few weeks: not news"
+    assert not any(a == 21 for _, a in found), "a routine price comes back every few weeks: not news"
 
 
 def test_events_respect_settings(digest):
