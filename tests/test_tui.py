@@ -516,6 +516,8 @@ def test_app_renders_real_cover_widget(data, monkeypatch):
             assert cover.image is original
             line = cover.render_line(0)
             assert line.text.startswith("▀") and cover.size.width > 20
+            cover.image = None
+            assert all(seg.style is not None for seg in cover.render_line(0))  # NO_COLOR needs a style
             await pilot.press("j", "down", "down")                  # moving through rows keeps working
             await pilot.pause(0.2)
             assert details.query_one("#info").styles.opacity == 1

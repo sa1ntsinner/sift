@@ -59,12 +59,12 @@ class HalfBlockCover(Widget):
     def render_line(self, y: int) -> Strip:
         width, height = self.size.width, self.size.height
         if self._image is None or width <= 0:
-            return Strip.blank(width)
+            return Strip.blank(width, self.rich_style)
         if self._drawn_for != (width, height):
             self._rows = half_block_rows(self._image, width, height)
             self._drawn_for = (width, height)
         if y >= len(self._rows):
-            return Strip.blank(width)
+            return Strip.blank(width, self.rich_style)
         row = self._rows[y]
         pad = width - len(row)
         return Strip(row + ([Segment(" " * pad)] if pad > 0 else []), width)
