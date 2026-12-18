@@ -403,11 +403,14 @@ def _by_price(cut: int, hist: History, bundle, price_cents: int, currency: str,
         # 45% of cases (16% for a low at half the usual price or less). A good price, but no hurry.
         usual = hist.usual_cents(day)
         previous = min((p for _, p in hist.runs), default=0)
+        if previous and cut >= DEEP_CUT and hist.by_price() and hist.is_atl(cut):
+            if now * 4 <= previous * 3:
+                return Verdict("hot", "deep_low", round(100 * (1 - now / previous)))
         if (usual and now > usual * STEP) or (not usual and previous and now > previous * 0.85):
             return Verdict("great", "step", round(100 * (1 - now / (usual or previous))))
         return Verdict("hot", "atl", hist.best_cut) if hist.is_atl(cut) else Verdict("great", "low_2y", cut)
     if last >= RARE_DAYS:
-        annual = sum(start >= (day - dt.timedelta(days=365)).isoformat() for start, _ in hist.runs)
+        annual = hist.times_at(now, since=day - dt.timedelta(days=365))
         rare = hist.covered_days >= 365 and annual <= 1 and hist.is_atl(cut)
         return Verdict("hot" if rare else "great", "rare_low", last)
     if not hist.gap_at(now):                          # here once before, and lately: no rhythm to speak of yet
@@ -417,9 +420,9 @@ def _by_price(cut: int, hist: History, bundle, price_cents: int, currency: str,
 
 RARE_DAYS = 180     # a 2-year-low price not seen for this long counts as rare (see _by_price)
 HOT_MIN_CUT = 40    # HOT needs at least this discount (see verdict)
+DEEP_CUT = 80
 
-# HOT is for games people rate: a rare price on a game few have played, or one players are lukewarm about, is
-# GREAT at most; a game with mixed reviews is OK however cheap. Wishlist games are exempt: you chose them.
+# Exceptional prices can reach outside the taste profile. Wishlist games are exempt: you chose them.
 GOOD_PCT, GOOD_REVIEWS = 80, 1000     # Steam "Very Positive" with a real audience
 GEM_PCT, GEM_REVIEWS = 95, 300        # or "Overwhelmingly Positive" with a smaller one
 MIXED_PCT = 70                        # under this Steam calls the reviews Mixed
@@ -434,6 +437,8 @@ def by_players(v: Verdict, item: Item, wish: bool = False, taste: int = 100) -> 
         return Verdict("great", v.reason, v.value) if v.kind == "hot" else v
     if pct < MIXED_PCT:
         return Verdict("ok", "mixed", pct)
+    if v.kind == "hot" and v.reason in ("deep_low", "rare_low") and item.cut >= DEEP_CUT and n >= GOOD_REVIEWS:
+        return v
     if v.kind == "hot" and pct < GOOD_PCT:
         return Verdict("great", "liked_less", pct)
     if v.kind == "hot" and not (n >= GOOD_REVIEWS or (pct >= GEM_PCT and n >= GEM_REVIEWS)):
@@ -527,8 +532,10 @@ class Rec:
         rarity = self.hist.rarity(self.item.cut) if self.hist else 0.4
         self.verdict = by_players(verdict(self.item.cut, self.hist, self.extras.get("bundle3p"), self.item.final_cents,
                                           currency), self.item, self.is_wish, self.taste_pct if self.personal else 0)
-        if self.extras.get("regional_repeat") and self.verdict.kind in ("hot", "great"):
+        if self.extras.get("regional") == "regional_repeat" and self.verdict.kind in ("hot", "great"):
             self.verdict = Verdict("ok", "regional_repeat")
+        elif self.extras.get("regional") == "regional_seen" and self.verdict.kind == "hot":
+            self.verdict = Verdict("great", "regional_seen")
         bundle = self.extras.get("bundle3p")
         bundle_value = float(bool(self.item.bundle_discount > 0 or self.item.complete_the_set
                                   or self.item.included_games > 1 or

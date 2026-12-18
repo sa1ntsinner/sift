@@ -55,9 +55,9 @@ class History:
         top = cents * (1 + self.SIMILAR)
         return sorted(dt.date.fromisoformat(day) for day, low in self.runs if low <= top)
 
-    def times_at(self, cents: int) -> int:
-        """Finished sales in two years at a similar price or lower."""
-        return len(self._starts_at(cents))
+    def times_at(self, cents: int, since: dt.date = dt.date.min) -> int:
+        """Finished sales at a similar price or lower in the available two-year window."""
+        return sum(start >= since for start in self._starts_at(cents))
 
     def gap_at(self, cents: int) -> int:
         """Typical days between sales at this price or lower (0 = fewer than two)."""

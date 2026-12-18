@@ -411,7 +411,7 @@ def test_frequency_counts_sales_at_this_price_not_any_sale():
     h = parse_history(log, TODAY)
     assert h.tier == "frequent"                                   # the old rule called this a returning record
     assert h.times_at(h.now_cents(80)) == 1
-    assert verdict(80, h, today=TODAY) == Verdict("great", "rare_low", 400)       # not seen for 400 days
+    assert verdict(80, h, today=TODAY) == Verdict("hot", "rare_low", 400)
     # −50% again: its usual sale price. −80% was 60% cheaper once, but a one-off low is no reason to wait
     assert verdict(50, h, today=TODAY) == Verdict("ok", "usual", 60)
     assert verdict(30, h, today=TODAY) == Verdict("meh", "usual_cheaper", 29)   # $7 vs the usual $5
@@ -447,7 +447,62 @@ def test_a_new_low_one_step_under_the_usual_price_is_no_rush():
 
 def test_a_record_that_never_came_back_is_the_record():
     h = parse_history(sale_runs((300, 10, 50), (100, 10, 50)), TODAY, store_low_cut=90, store_low_cents=100)
-    assert verdict(90, h, today=TODAY) == Verdict("hot", "atl", 90)
+    assert verdict(90, h, today=TODAY) == Verdict("hot", "deep_low", 80)
+
+
+def test_exceptional_prices_can_reach_beyond_taste():
+    from steamsift.recommender import by_players
+    item = Item(1, "Game", cut=85, review_pct=72, review_count=1000)
+    h = parse_history(sale_runs((300, 7, 80), (40, 7, 80)), TODAY)
+    deep = verdict(85, h, today=TODAY)
+    assert deep == Verdict("hot", "deep_low", 25)
+    assert by_players(deep, item, taste=10) == deep
+    assert by_players(deep, replace(item, review_pct=69), taste=10).kind == "ok"
+    assert by_players(deep, replace(item, review_count=999), taste=10).kind == "great"
+    assert verdict(84, h, today=TODAY).kind == "great"
+    almost = replace(h, runs=[(day, 199) for day, _ in h.runs])
+    assert verdict(85, almost, today=TODAY).kind == "great"  # 199 to 150 rounds up to 25%
+    assert verdict(85, replace(h, covered_days=90), today=TODAY).kind == "great"
+    assert verdict(85, replace(h, low_cents=100), today=TODAY).kind != "hot"
+
+
+def test_rare_return_counts_similar_prices_only():
+    from steamsift.recommender import by_players
+    item = Item(1, "Game", cut=90, review_pct=89, review_count=5000)
+    sales = [(180, 7, 90), (90, 7, 50), (25, 7, 50)]
+    h = parse_history(sale_runs(*sales), TODAY)
+    rare = verdict(90, h, today=TODAY)
+    assert rare == Verdict("hot", "rare_low", 180)
+    assert by_players(rare, item, taste=10) == rare
+    for runs in [[(179, 7, 90)], [*sales, (320, 7, 89)]]:
+        repeated = parse_history(sale_runs(*runs), TODAY)
+        assert verdict(90, repeated, today=TODAY).kind != "hot"
+
+
+def test_local_repeat_overrides_deep_low():
+    h = parse_history(sale_runs((100, 7, 80)), TODAY)
+    item = Item(1, "Game", cut=90, review_pct=81, review_count=5000)
+    row = Rec(item, 0, 0, 0, "", False, hist=h)
+    row.rescore()
+    assert row.verdict.kind == "hot"
+    row.extras["regional"] = "regional_repeat"
+    row.rescore()
+    assert row.verdict == Verdict("ok", "regional_repeat")
+
+
+def test_sparse_local_observations_limit_urgency(monkeypatch):
+    from helpers import item, make_ctx, offline_digest, racing_fan
+    from steamsift import engine
+    offline_digest(monkeypatch)
+    ctx = make_ctx(*racing_fan())
+    row = ctx.rec(item(30, "Deep", cut=90, price=100), True)
+    history = parse_history(sale_runs((100, 7, 80)), TODAY)
+    monkeypatch.setattr(itad, "history", lambda *args, **kwargs: {30: history})
+    for days, price, kind in [(40, 100, "great"), (10, 100, "hot"), (40, 150, "hot"), (181, 100, "hot")]:
+        day = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+        monkeypatch.setattr(engine, "price_history", lambda *_: [(day, price, 1000, 90)])
+        engine.enrich([row], ctx)
+        assert row.verdict.kind == kind
 
 
 def test_a_price_that_creeps_down_every_month_is_no_rush():
@@ -676,8 +731,9 @@ def test_sparse_and_recent_sales():
 
 
 def test_regional_repeat_requires_a_break():
-    from steamsift.engine import regional_repeat
+    from steamsift.engine import regional_evidence
     rows = [("2026-12-01", 599, 3999, 85), ("2026-12-16", 3999, 3999, 0)]
-    assert regional_repeat(rows, 599, dt.date(2026, 12, 17))
-    assert not regional_repeat(rows[:1], 599, dt.date(2026, 12, 17))
-    assert not regional_repeat(rows, 399, dt.date(2026, 12, 17))
+    assert regional_evidence(rows, 599, dt.date(2026, 12, 17)) == "regional_repeat"
+    assert not regional_evidence(rows[:1], 599, dt.date(2026, 12, 17))
+    assert not regional_evidence(rows, 399, dt.date(2026, 12, 17))
+    assert regional_evidence(rows + [("2026-12-17", 599, 3999, 85)], 599, dt.date(2027, 1, 20)) == "regional_repeat"

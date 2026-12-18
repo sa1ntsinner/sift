@@ -31,14 +31,19 @@ show up, so you buy the right game at the right moment and skip the rest.
 
 | | |
 |---|---|
-| **HOT** | A substantial new Steam low or a rare return to the record after at least 180 days with at most one previous sale in the past year. At least 40% off. Wishlist games qualify directly on price. Other games need an 80% taste match and 80% positive reviews from 1,000 players or 95% from 300. |
+| **HOT** | A substantial new Steam low or a record returning after at least 180 days with at most one comparable sale in the past year. At least 40% off. Wishlist games qualify directly on price. Other games normally need an 80% taste match and 80% positive reviews from 1,000 players or 95% from 300. |
 | **GREAT** | A smaller step down, an infrequent return to a low, a cheaper bundle or an exceptional deal outside your usual tastes. |
 | **OK** | A routine discount, a recent repeat in your region or a low with too little history to judge. |
 | **MEH** | Its sales are usually 12–30% cheaper. Wait for the next one. |
 | **NOPE** | Its sales are usually 30%+ cheaper, or the base price went up just before the sale. Wait. |
 
+At 80% off or more, a rare returning record or a record at least 25% below the best finished sale in the
+two-year log can reach HOT with 70% positive reviews from 1,000 players. This requires at least a year
+of history. Taste still affects ranking. Sales up to 12% above today's price count as comparable.
+
 Sift compares finished sales in the US Steam price log with the current discount. A similar local price
-followed by a higher price within the last 180 days can rule out a rare deal. Local samples alone cannot
+followed by a higher price within the last 180 days rules out a rare deal. Even without a confirmed break,
+a similar local price observed 30–180 days ago caps the verdict at GREAT. Local samples alone cannot
 prove a record. A stale log with a gap of over a year is ignored when the game is on sale.
 
 Wishlist games that are not on sale show **WAIT** with how deep they usually go and when the next sale is likely.

@@ -231,18 +231,23 @@ def _in_budget(item: Item, budget: float | None) -> bool:
     return budget is None or item.price <= budget
 
 
-def regional_repeat(rows, cents: int, today: dt.date) -> bool:
+def regional_evidence(rows, cents: int, today: dt.date) -> str:
     """Only a higher intervening price proves a previous local offer ended."""
     since = (today - dt.timedelta(days=180)).isoformat()
+    month = (today - dt.timedelta(days=30)).isoformat()
     ended = False
+    seen = False
     for day, price, _, cut in reversed(rows):
         if day < since:
             break
-        if price > cents * 1.12:
+        if price > cents * (1 + itad.History.SIMILAR):
             ended = True
-        elif ended and cut and price > 0:
-            return True
-    return False
+        elif cut and price > 0:
+            if ended:
+                return "regional_repeat"
+            if day <= month:
+                seen = True
+    return "regional_seen" if seen else ""
 
 
 def enrich(recs: list[Rec], ctx: Context, sale_next: calendar.Event | None = None,
@@ -270,10 +275,10 @@ def enrich(recs: list[Rec], ctx: Context, sale_next: calendar.Event | None = Non
     for r in recs:
         a = r.item.appid
         r.hist = itad.trusted(hist.get(a), r.item.cut)
-        r.extras.pop("regional_repeat", None)
-        if r.hist and r.item.cut and regional_repeat(price_history(a, (c.country or "US").upper()),
-                                                     r.item.final_cents, dt.date.today()):
-            r.extras["regional_repeat"] = True
+        r.extras.pop("regional", None)
+        if r.hist and r.item.cut:
+            rows = price_history(a, (c.country or "US").upper())
+            r.extras["regional"] = regional_evidence(rows, r.item.final_cents, dt.date.today())
         r.extras.pop("bundle3p", None)
         if a in bundles:
             r.extras["bundle3p"] = bundles[a]
